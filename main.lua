@@ -315,16 +315,16 @@ local Library = {
     --// Scheme \\--
     IsLightTheme = false,
     Scheme = {
-        BackgroundColor = Color3.fromRGB(15, 15, 15),
-        MainColor = Color3.fromRGB(25, 25, 25),
-        AccentColor = Color3.fromRGB(125, 85, 255),
-        OutlineColor = Color3.fromRGB(40, 40, 40),
-        FontColor = Color3.new(1, 1, 1),
+        BackgroundColor = Color3.fromRGB(26, 26, 30),
+        MainColor = Color3.fromRGB(26, 26, 30),
+        AccentColor = Color3.fromRGB(88, 101, 242),
+        OutlineColor = Color3.fromRGB(41, 42, 45),
+        FontColor = Color3.fromRGB(255, 255, 255),
         Font = Font.fromEnum(Enum.Font.Code),
 
-        RedColor = Color3.fromRGB(255, 50, 50),
-        BlueColor = Color3.fromRGB(80, 155, 255),
-        DestructiveColor = Color3.fromRGB(220, 38, 38),
+        RedColor = Color3.fromRGB(237, 66, 69),
+        BlueColor = Color3.fromRGB(142, 161, 225),
+        DestructiveColor = Color3.fromRGB(237, 66, 69),
         DarkColor = Color3.new(0, 0, 0),
         WhiteColor = Color3.new(1, 1, 1),
 
@@ -22923,9 +22923,24 @@ do
             if not Window then
                 return
             end
-            Window:SetGlow(self.Library.Toggles.ThemeManager_WindowGlow.Value == true)
-            Window:SetShadow(self.Library.Toggles.ThemeManager_WindowShadow.Value == true)
-            Window:SetGradient(self.Library.Toggles.ThemeManager_WindowGradient.Value == true)
+
+            --// visible-by-default parameters: stock ones are nearly invisible
+            Window:SetGlow(self.Library.Toggles.ThemeManager_WindowGlow.Value == true, {
+                Transparency = 0.05,
+                Radius = 40,
+            })
+            Window:SetShadow(self.Library.Toggles.ThemeManager_WindowShadow.Value == true, {
+                Transparency = 0.3,
+                Size = 32,
+                Offset = Vector2.new(0, 8),
+            })
+            Window:SetGradient(self.Library.Toggles.ThemeManager_WindowGradient.Value == true, {
+                Transparency = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 0.25),
+                    NumberSequenceKeypoint.new(1, 0.9),
+                }),
+                Rotation = 35,
+            })
         end
 
         self.Library.Toggles.ThemeManager_WindowGlow:OnChanged(UpdateWindowVisuals)
@@ -28282,6 +28297,7 @@ end
                                                         local antiGrabVar6 = Options.AGType == "Escapes Anything, but buggy"
                                                         local sit = Options.AGType == "Anti-Kill"
                                                         local antiGrabVar7 = Options.AGType == "No Ragdoll"
+                                                        local adaptive = Options.AGType == "Adaptive"
 
                                                         if antiGrabVar6 then
                                                                 task.spawn(Hub.ExtraEscape)
@@ -28291,6 +28307,7 @@ end
                                                         local connection = nil
                                                         local startTime16 = tick() + 0.033333333333333333
                                                         local antiGrabVar8 = 0
+                                                        local smoothFPS = 60
 
                                                         local ragdollRemote = Remotes.RagdollRemote
                                                         local fireRagdoll = ragdollRemote and ragdollRemote.FireServer
@@ -28311,14 +28328,41 @@ end
                                                         connection = RunService.RenderStepped:Connect(function(deltaTime)
                                                                 local now4 = tick()
 
-                                                                if now4 >= startTime16 then
-                                                                        struggleRemote:FireServer()
-                                                                        startTime16 = now4 + 0.033333333333333333
-                                                                end
-
-                                                                if fireRagdoll and rootPart and not antiGrabVar6 and not antiGrabVar7 and now4 >= antiGrabVar8 then
-                                                                        fireRagdoll(ragdollRemote, rootPart, ragdollPayload)
-                                                                        antiGrabVar8 = now4 + 0.033333333333333333
+                                                                if adaptive then
+                                                                        -- Adaptive: 1:1 с Normal, но Struggle + RagdollRemote шлются каждый кадр (без троттлинга 0.0333с).
+                                                                        -- Количество спама зависит от FPS: ниже 90 -> по 1, от 90 -> по 2, от 120 -> по 3.
+                                                                        if deltaTime > 0 then
+                                                                                smoothFPS = smoothFPS + (1 / deltaTime - smoothFPS) * 0.15
+                                                                        end
+                                                                        local spamCount = 1
+                                                                        
+                                                                        if smoothFPS >= 120 then
+                                                                                spamCount = 3
+                                                                        elseif smoothFPS >= 90 then
+                                                                                spamCount = 2
+                                                                        end
+                                                                        
+                                                                        local struggleFire = struggleRemote.FireServer
+                                                                        
+                                                                        for _ = 1, spamCount do
+                                                                                struggleFire(struggleRemote)
+                                                                        end
+                                                                        
+                                                                        if fireRagdoll and rootPart and not antiGrabVar6 and not antiGrabVar7 then
+                                                                                for _ = 1, spamCount do
+                                                                                        fireRagdoll(ragdollRemote, rootPart, ragdollPayload)
+                                                                                end
+                                                                        end
+                                                                else
+                                                                        if now4 >= startTime16 then
+                                                                                struggleRemote:FireServer()
+                                                                                startTime16 = now4 + 0.033333333333333333
+                                                                        end
+                                                                        
+                                                                        if fireRagdoll and rootPart and not antiGrabVar6 and not antiGrabVar7 and now4 >= antiGrabVar8 then
+                                                                                fireRagdoll(ragdollRemote, rootPart, ragdollPayload)
+                                                                                antiGrabVar8 = now4 + 0.033333333333333333
+                                                                        end
                                                                 end
 
                                                                 if antiGrabVar6 and now4 - now3 > 2 then
@@ -30500,7 +30544,7 @@ end
                                 local miscVar914 = false
                                 local miscVar915 = false
                                 local miscVar916 = false
-                                local ShaderState = { Materials = true, Textures = true, Reflections = true, Shadows = true, Particles = true, Meshes = true, Accessories = true, Lighting = true, Quality = true, Collisions = true, HumanoidAnim = true, Technology = true, Materials2022 = true, Environment = true, Highlights = true, Terrain = true, MeshDetail = true, HumanoidDisplay = true, FloatingUI = true }
+                                local ShaderState = { Materials = true, Textures = true, Reflections = true, Shadows = true, Particles = true, Meshes = true, Accessories = true, Quality = true, HumanoidAnim = true, Technology = true, Materials2022 = true, Environment = true, Highlights = true, Terrain = true, MeshDetail = true, HumanoidDisplay = true, FloatingUI = true }
                                 local savedQualityLevel
                                 local savedMeshPartDetail
                                 local savedTextureDetail
@@ -30562,13 +30606,6 @@ end
                                                         miscHelper147(value422, "TextureID", "")
                                                 end
                                                 
-                                                if ShaderState.Collisions then
-                                                        if className ~= "HumanoidRootPart" and className ~= "Torso" and className ~= "Head" and className ~= "UpperTorso" and className ~= "LowerTorso" then
-                                                                miscHelper147(value422, "CanCollide", false)
-                                                                miscHelper147(value422, "CanTouch", false)
-                                                                miscHelper147(value422, "CanQuery", false)
-                                                        end
-                                                end
                                         elseif ShaderState.Textures and (value422:IsA("Decal") or value422:IsA("Texture")) then
                                                 miscHelper147(value422, "Transparency", 1)
                                         elseif ShaderState.Textures and value422:IsA("SpecialMesh") then
@@ -30603,18 +30640,6 @@ end
                                 end
                                 
                                 local function applyLightingAndQuality()
-                                        if ShaderState.Lighting then
-                                                miscHelper147(Lighting, "GlobalShadows", false)
-                                                miscHelper147(Lighting, "FogEnd", 1e9)
-                                                miscHelper147(Lighting, "FogStart", 0)
-                                                
-                                                for _, inst in ipairs(Lighting:GetChildren()) do
-                                                        local cn = inst.ClassName
-                                                        if cn == "ColorCorrectionEffect" or cn == "BloomEffect" or cn == "SunRaysEffect" or cn == "DepthOfFieldEffect" or cn == "BlurEffect" or cn == "GarbageBlurEffect" or cn == "Atmosphere" or cn == "Sky" then
-                                                                miscHelper147(inst, "Enabled", false)
-                                                        end
-                                                end
-                                        end
                                         
                                         if ShaderState.Technology then
                                                 miscHelper147(Lighting, "Technology", Enum.Technology.Compatibility)
@@ -41753,7 +41778,7 @@ Escape Timer: %*]]
                 do
                         local Statistics = Tabs.Home:AddRightGroupbox("Statistics", "chart-no-axes-combined")
                         Statistics:AddLabel("CurrentTime", { Text = "Current time: 00:00", DoesWrap = true })
-                        Statistics:AddLabel("VerLabel", { Text = ("Current script version: <b>%*</b>"):format("v1.0"), DoesWrap = true })
+                        Statistics:AddLabel("VerLabel", { Text = ("Current script version: <b>%*</b>"):format("v1.1"), DoesWrap = true })
                         Statistics:AddLabel("TogglesCurrentlyOn", { Text = "Toggles currently enabled: 0", DoesWrap = true })
                         Statistics:AddDivider("Server Statistics")
                         Statistics:AddLabel("Game name: <b>Fling Things and People</b>")
@@ -43928,7 +43953,7 @@ Escape Timer: %*]]
                 Config:AddDivider("Anti-Grabs")
 
                 Config:AddDropdown("AGTDropdown", {
-                        Values = { "Normal", "No Ragdoll", "Anti-Kill", "Escapes Anything, but buggy" },
+                        Values = { "Normal", "Adaptive", "No Ragdoll", "Anti-Kill", "Escapes Anything, but buggy" },
                         Default = 1,
                         Multi = false,
                         Text = "Anti-Grab Type",
@@ -45642,6 +45667,572 @@ Escape Timer: %*]]
                 })
         end
 
+        -- // Pets: Spider (ported from message.txt "Spiderman 2")
+        -- // Groupbox inside the Toys tab. Only one pet for now: Spider.
+        do
+            local Players           = game:GetService("Players")
+            local RunService        = game:GetService("RunService")
+            local ReplicatedStorage = game:GetService("ReplicatedStorage")
+            local UserInputService  = game:GetService("UserInputService")
+            local LocalPlayer       = localPlayer or Players.LocalPlayer
+            local LP                = LocalPlayer
+            local STAIR_NAME        = "LadderLightBrown"
+            local TURN_RATE         = 2.2 -- рад/с, поворот паука от A/D
+
+            -- Sub-tab structure: ready for more pets later (Spider is the first one)
+            local petsTabs = Tabs.Toys:AddLeftTabbox("Pets")
+            local box = petsTabs:AddTab("Spider", "bug")
+            local state = {
+                enabled = false, generation = 0, working = false,
+                toys = {}, attachments = {}, touchConnections = {},
+                recoveryTimes = {}, collisions = {}, colors = {},
+                conn = nil, hum = nil, seat = nil,
+            }
+
+            local function notify(title, text)
+                lib:Notify({ Title = title, Description = text, Time = 4 })
+            end
+
+            local function active(gen)
+                return state.enabled and gen == state.generation and not lib.Unloaded
+            end
+
+            local function disconnect(c)
+                if c then pcall(function() c:Disconnect() end) end
+            end
+
+            local function destroyToy(toy)
+                local menu = ReplicatedStorage:FindFirstChild("MenuToys")
+                local remote = menu and menu:FindFirstChild("DestroyToy")
+                if remote and toy and toy.Parent then pcall(function() remote:FireServer(toy) end) end
+            end
+
+            local function cleanup()
+                disconnect(state.conn); state.conn = nil
+                for _, conn in ipairs(state.touchConnections) do disconnect(conn) end
+                state.touchConnections = {}; state.recoveryTimes = {}
+                for _, obj in ipairs(state.attachments) do pcall(function() obj:Destroy() end) end
+                state.attachments = {}
+                for part, old in pairs(state.collisions) do
+                    pcall(function() if part.Parent and part.CanCollide == false then part.CanCollide = old end end)
+                end
+                state.collisions = {}
+                for part, old in pairs(state.colors) do
+                    pcall(function() if part.Parent then part.Color = old end end)
+                end
+                state.colors = {}
+                if state.hum and state.hum.Parent and state.seat and state.hum.SeatPart == state.seat then
+                    pcall(function() state.hum.Sit = false end)
+                end
+                state.seat = nil; state.hum = nil
+                state.controls = nil; state.nextControlsScan = nil
+                local toys = state.toys; state.toys = {}
+                for _, toy in ipairs(toys) do destroyToy(toy) end
+            end
+
+            local function stopWith(gen, text)
+                if gen ~= state.generation then return end
+                state.enabled = false; state.generation += 1
+                local stopped = state.generation
+                cleanup(); notify("Spider", text)
+                task.defer(function()
+                    local t = lib.Toggles and lib.Toggles.PetsSpider
+                    if state.generation == stopped and t and t.Value then t:SetValue(false) end
+                end)
+            end
+
+            -- Запросы ограничены по одному на управляемую сборку: сервер сам решает,
+            -- кому отдать network ownership, клиент это не обходит.
+            local function requestRecovery(part)
+                if not state.enabled or not part or not part.Parent then return end
+                local now = os.clock()
+                if now - (state.recoveryTimes[part] or -math.huge) < 0.5 then return end
+                state.recoveryTimes[part] = now
+                local folder = ReplicatedStorage:FindFirstChild("GrabEvents")
+                local remote = folder and folder:FindFirstChild("SetNetworkOwner")
+                if remote then pcall(function() remote:FireServer(part, part.CFrame) end) end
+            end
+
+            local function watchForPlayerTouch(toy, controlledPart, gen)
+                local descendants = toy:GetDescendants()
+                if toy:IsA("BasePart") then descendants[#descendants + 1] = toy end
+                for _, piece in ipairs(descendants) do
+                    if piece:IsA("BasePart") then
+                        pcall(function()
+                            local conn = piece.Touched:Connect(function(hit)
+                                if not active(gen) or not hit or not hit.Parent then return end
+                                local current = hit
+                                while current and current ~= workspace do
+                                    local player = current:IsA("Model") and Players:GetPlayerFromCharacter(current)
+                                    if player then
+                                        if player ~= LP then requestRecovery(controlledPart) end
+                                        return
+                                    end
+                                    current = current.Parent
+                                end
+                            end)
+                            state.touchConnections[#state.touchConnections + 1] = conn
+                        end)
+                    end
+                end
+            end
+
+            local function rootOf(toy)
+                if toy:IsA("BasePart") then return toy end
+                if not toy:IsA("Model") then return nil end
+                return toy:FindFirstChild("SoundPart", true)
+                    or toy.PrimaryPart
+                    or toy:FindFirstChildWhichIsA("BasePart", true)
+            end
+
+            local function spawnToy(name, cf, gen)
+                local menu = ReplicatedStorage:FindFirstChild("MenuToys")
+                local remote = menu and menu:FindFirstChild("SpawnToyRemoteFunction")
+                local inv = workspace:FindFirstChild(LP.Name .. "SpawnedInToys")
+                    or workspace:WaitForChild(LP.Name .. "SpawnedInToys", 8)
+                if not (remote and inv and active(gen)) then return nil, "Toy spawning service is unavailable." end
+                local start = os.clock()
+                while active(gen) and os.clock() - start < 12 do
+                    local can = LP:FindFirstChild("CanSpawnToy")
+                    if not can or can.Value then break end
+                    task.wait(0.12)
+                end
+                local can = LP:FindFirstChild("CanSpawnToy")
+                if can and not can.Value then return nil, "Toy limit or cooldown blocked the spider spawn." end
+                if not active(gen) then return nil, "Cancelled." end
+                local found, failed, done = nil, nil, false
+                local conn = inv.ChildAdded:Connect(function(child)
+                    if not found and child.Name == name then found = child end
+                end)
+                task.spawn(function()
+                    local ok, err = pcall(function() remote:InvokeServer(name, cf, Vector3.zero) end)
+                    if not ok then failed = tostring(err) end
+                    done = true
+                end)
+                start = os.clock()
+                while active(gen) and not found and not failed and os.clock() - start < 12 do task.wait(0.1) end
+                disconnect(conn)
+                if not found then
+                    return nil, failed or (done and ("Server did not spawn " .. name .. ". Check your toy slots.") or "Toy spawn timed out.")
+                end
+                if not active(gen) then destroyToy(found); return nil, "Cancelled." end
+                state.toys[#state.toys + 1] = found
+                local part = rootOf(found)
+                start = os.clock()
+                while active(gen) and found.Parent and not part and os.clock() - start < 4 do
+                    task.wait(0.1); part = rootOf(found)
+                end
+                if not part then return nil, "The spawned toy has no movable part." end
+                return found, part
+            end
+
+            local function claim(part, gen)
+                if not part or part.Anchored or not part.Parent then return false end
+                local folder = ReplicatedStorage:FindFirstChild("GrabEvents")
+                local remote = folder and folder:FindFirstChild("SetNetworkOwner")
+                if not remote then return false end
+                local start = os.clock()
+                repeat
+                    pcall(function() remote:FireServer(part, part.CFrame) end)
+                    local owner = part:FindFirstChild("PartOwner") or (part.Parent and part.Parent:FindFirstChild("PartOwner", true))
+                    if owner and owner.Value == LP.Name then return true end
+                    local ok, age = pcall(function() return part.ReceiveAge end)
+                    if ok and age == 0 then return true end
+                    task.wait(0.1)
+                until not active(gen) or not part.Parent or os.clock() - start > 2
+                return false
+            end
+
+            -- Замеряем bounding box модели относительно управляемой части.
+            local function measureToy(toy, part)
+                local ok, frame, size = pcall(function()
+                    if toy:IsA("Model") then return toy:GetBoundingBox() end
+                    return toy.CFrame, toy.Size
+                end)
+                if ok and frame and size and type(size.X) == "number" and type(size.Y) == "number" and type(size.Z) == "number" then
+                    local good, offset = pcall(function() return part.CFrame:ToObjectSpace(frame) end)
+                    if good then return offset, size end
+                end
+                return CFrame.new(), part.Size or Vector3.new(2, 5, 2)
+            end
+
+            -- Поддон кладём «плашмя»: наименьшее измерение bbox смотрит вверх.
+            local function flatPallet(size)
+                if size.X <= size.Y and size.X <= size.Z then
+                    return CFrame.Angles(0, 0, math.pi / 2), size.X, size.Y, size.Z
+                elseif size.Z <= size.X and size.Z <= size.Y then
+                    return CFrame.Angles(-math.pi / 2, 0, 0), size.Z, size.X, size.Y
+                end
+                return CFrame.new(), size.Y, size.X, size.Z
+            end
+
+            -- Лестница должна стоять вдоль отрезка: наибольшее измерение bbox -> ось Y.
+            local function uprightStair(size)
+                if size.X >= size.Y and size.X >= size.Z then
+                    local wideX = size.Y >= size.Z
+                    return CFrame.Angles(0, 0, math.pi / 2), size.X, wideX and size.Y or size.Z, wideX and size.Z or size.Y, wideX and "X" or "Z"
+                elseif size.Z >= size.X and size.Z >= size.Y then
+                    local wideX = size.X >= size.Y
+                    return CFrame.Angles(-math.pi / 2, 0, 0), size.Z, wideX and size.X or size.Y, wideX and size.Y or size.X, wideX and "X" or "Z"
+                end
+                local wideX = size.X >= size.Z
+                return CFrame.new(), size.Y, wideX and size.X or size.Z, wideX and size.Z or size.X, wideX and "X" or "Z"
+            end
+
+            -- Только явный ввод игрока (клавиши или мобильный стик). Камера и троттл
+            -- сиденья не участвуют: движение не зависит от того, куда смотрит игрок.
+            local function getControlInput()
+                if state.controls then return state.controls end
+                if state.nextControlsScan and os.clock() < state.nextControlsScan then return nil end
+                state.nextControlsScan = os.clock() + 2
+                pcall(function()
+                    local scripts = LP:FindFirstChildOfClass("PlayerScripts") or LP:FindFirstChild("PlayerScripts")
+                    local module = scripts and scripts:FindFirstChild("PlayerModule")
+                    if module then
+                        local playerModule = require(module)
+                        state.controls = playerModule:GetControls() or false
+                    end
+                end)
+                return state.controls or nil
+            end
+
+            local function readMoveInput()
+                local w = UserInputService:IsKeyDown(Enum.KeyCode.W)
+                local a = UserInputService:IsKeyDown(Enum.KeyCode.A)
+                local s = UserInputService:IsKeyDown(Enum.KeyCode.S)
+                local d = UserInputService:IsKeyDown(Enum.KeyCode.D)
+                local v
+                if w or a or s or d then
+                    v = Vector3.new((d and 1 or 0) - (a and 1 or 0), 0, (s and 1 or 0) - (w and 1 or 0))
+                else
+                    v = Vector3.zero
+                    local controls = getControlInput()
+                    if controls then
+                        local ok, vec = pcall(function() return controls:GetMoveVector() end)
+                        if ok and vec and vec.Magnitude > 0.15 then v = Vector3.new(vec.X, 0, vec.Z) end
+                    end
+                end
+                if v.Magnitude < 0.05 then return 0, 0 end
+                if v.Magnitude > 1 then v = v.Unit end
+                return -v.Z, -v.X -- газ (W = +1) и поворот (A = +1)
+            end
+
+            local function startVehicle(gen)
+                local character = LP.Character
+                local root = character and character:FindFirstChild("HumanoidRootPart")
+                local hum = character and character:FindFirstChildOfClass("Humanoid")
+                if not (root and hum and hum.Health > 0) then stopWith(gen, "Character is not ready."); return end
+                -- Сначала трактор и посадка, затем остальные детали.
+                notify("Spider", "Spawning the tractor; trying to take the seat right away.")
+                local tractor, tractorPart = spawnToy("TractorGreen", root.CFrame * CFrame.new(0, 2, -5), gen)
+                if not tractor then stopWith(gen, tostring(tractorPart)); return end
+                local seat
+                local start = os.clock()
+                while active(gen) and tractor.Parent and os.clock() - start < 8 do
+                    seat = tractor:FindFirstChildWhichIsA("VehicleSeat", true) or tractor:FindFirstChildWhichIsA("Seat", true)
+                    if seat then break end
+                    task.wait(0.1)
+                end
+                if not seat then stopWith(gen, "The tractor has no seat."); return end
+                local drivePart = seat.AssemblyRootPart or seat
+                if not claim(drivePart, gen) then stopWith(gen, "Could not get tractor ownership."); return end
+                local attachment, position, orientation
+                local ok, err = pcall(function()
+                    attachment = Instance.new("Attachment")
+                    state.attachments[#state.attachments + 1] = attachment
+                    attachment.Name = "KAOSSpider2DriveAttachment"; attachment.Parent = seat
+                    position = Instance.new("AlignPosition")
+                    state.attachments[#state.attachments + 1] = position
+                    position.Name = "KAOSSpider2DrivePosition"
+                    position.Mode = Enum.PositionAlignmentMode.OneAttachment
+                    position.Attachment0 = attachment
+                    position.MaxForce = 10000000
+                    position.MaxVelocity = 45
+                    position.Responsiveness = 30
+                    position.ApplyAtCenterOfMass = true
+                    position.Position = seat.Position
+                    position.Parent = seat
+                    orientation = Instance.new("AlignOrientation")
+                    state.attachments[#state.attachments + 1] = orientation
+                    orientation.Name = "KAOSSpider2DriveOrientation"
+                    orientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
+                    orientation.Attachment0 = attachment
+                    orientation.MaxTorque = 10000000
+                    orientation.Responsiveness = 30
+                    orientation.CFrame = seat.CFrame.Rotation
+                    orientation.Parent = seat
+                end)
+                if not ok then stopWith(gen, "Failed to set up tractor controls: " .. tostring(err)); return end
+                state.seat = seat; state.hum = hum
+                watchForPlayerTouch(tractor, drivePart, gen)
+                start = os.clock()
+                while active(gen) and seat.Parent and hum.SeatPart ~= seat and os.clock() - start < 4 do
+                    pcall(function() root.CFrame = seat.CFrame * CFrame.new(0, 2, 0); seat:Sit(hum) end)
+                    task.wait(0.1)
+                end
+                if hum.SeatPart ~= seat then stopWith(gen, "Server did not seat you in the tractor."); return end
+
+                -- Десять реальных игрушек: трактор — сиденье/опора, поддон и 8 лестниц идут за ним.
+                local specs = {
+                    { name = "PalletLightBrown", kind = "body",  offset = CFrame.new() },
+                    { name = STAIR_NAME, kind = "upper", side = "leftfront",  offset = CFrame.new(-4, 0, -4) },
+                    { name = STAIR_NAME, kind = "lower", side = "leftfront",  offset = CFrame.new(-6, 0, -4) },
+                    { name = STAIR_NAME, kind = "upper", side = "rightfront", offset = CFrame.new( 4, 0, -4) },
+                    { name = STAIR_NAME, kind = "lower", side = "rightfront", offset = CFrame.new( 6, 0, -4) },
+                    { name = STAIR_NAME, kind = "upper", side = "leftback",   offset = CFrame.new(-4, 0,  4) },
+                    { name = STAIR_NAME, kind = "lower", side = "leftback",   offset = CFrame.new(-6, 0,  4) },
+                    { name = STAIR_NAME, kind = "upper", side = "rightback",  offset = CFrame.new( 4, 0,  4) },
+                    { name = STAIR_NAME, kind = "lower", side = "rightback",  offset = CFrame.new( 6, 0,  4) },
+                }
+                local pieces = {}
+                for _, spec in ipairs(specs) do
+                    if not active(gen) then return end
+                    local toy, part = spawnToy(spec.name, seat.CFrame * spec.offset, gen)
+                    if not toy then stopWith(gen, tostring(part)); return end
+                    if not claim(part, gen) then stopWith(gen, "Could not get ownership: " .. spec.name .. "."); return end
+                    local made, a, p, o = pcall(function()
+                        local att = Instance.new("Attachment")
+                        state.attachments[#state.attachments + 1] = att
+                        att.Name = "KAOSSpider2Attachment"; att.Parent = part
+                        local ap = Instance.new("AlignPosition")
+                        state.attachments[#state.attachments + 1] = ap
+                        ap.Name = "KAOSSpider2Position"
+                        ap.Mode = Enum.PositionAlignmentMode.OneAttachment
+                        ap.Attachment0 = att
+                        ap.MaxForce = 4000000
+                        ap.MaxVelocity = 120
+                        ap.Responsiveness = 70
+                        ap.ApplyAtCenterOfMass = true
+                        ap.Position = (seat.CFrame * spec.offset).Position
+                        ap.Parent = part
+                        local ao = Instance.new("AlignOrientation")
+                        state.attachments[#state.attachments + 1] = ao
+                        ao.Name = "KAOSSpider2Orientation"
+                        ao.Mode = Enum.OrientationAlignmentMode.OneAttachment
+                        ao.Attachment0 = att
+                        ao.MaxTorque = 4000000
+                        ao.Responsiveness = 70
+                        ao.CFrame = part.CFrame.Rotation
+                        ao.Parent = part
+                        return att, ap, ao
+                    end)
+                    if not made then stopWith(gen, "Failed to create toy constraints: " .. tostring(a)); return end
+                    pcall(function()
+                        local all = toy:GetDescendants()
+                        if toy:IsA("BasePart") then all[#all + 1] = toy end
+                        for _, piece in ipairs(all) do
+                            if piece:IsA("BasePart") then
+                                state.collisions[piece] = piece.CanCollide
+                                piece.CanCollide = false
+                                state.colors[piece] = piece.Color
+                                piece.Color = spec.kind == "body" and Color3.fromRGB(60, 210, 35) or Color3.fromRGB(222, 166, 110)
+                            end
+                        end
+                    end)
+                    local bounds, size = measureToy(toy, part)
+                    pieces[#pieces + 1] = {
+                        toy = toy, part = part, position = p, orientation = o,
+                        kind = spec.kind, side = spec.side, bounds = bounds, size = size,
+                    }
+                    watchForPlayerTouch(toy, part, gen)
+                end
+
+                local bodyTip, bodyHeight, bodyWidth, bodyDepth = flatPallet(pieces[1].size)
+                bodyHeight = math.clamp(bodyHeight, 0.2, 40)
+                bodyWidth = math.clamp(bodyWidth, 0.5, 40)
+                bodyDepth = math.clamp(bodyDepth, 0.5, 40)
+                local maxLegHeight = 0
+                local legGroups = {}
+                local sides = { "leftfront", "rightfront", "leftback", "rightback" }
+                for _, item in ipairs(pieces) do
+                    if item.kind ~= "body" then
+                        local tip, height, _, thickness = uprightStair(item.size)
+                        item.tip = tip
+                        item.height = math.clamp(height, 0.2, 40)
+                        item.thickness = math.clamp(thickness, 0.1, 20)
+                        local group = legGroups[item.side] or {}
+                        legGroups[item.side] = group
+                        group[item.kind] = item
+                        if item.kind == "lower" then maxLegHeight = math.max(maxLegHeight, item.height) end
+                    end
+                end
+                for _, side in ipairs(sides) do
+                    local group = legGroups[side]
+                    if not group or not group.upper or not group.lower then stopWith(gen, "A spider leg is incomplete."); return end
+                end
+
+                -- Кадр, у которого локальная Y смотрит вдоль звена; переводим его
+                -- в собственные оси bbox каждой модели через её измеренный tip/bounds.
+                local function segmentFrame(startPos, endPos)
+                    local delta = endPos - startPos
+                    local up = delta.Magnitude > 0.001 and delta.Unit or Vector3.new(0, 1, 0)
+                    local ref = Vector3.new(0, 0, 1)
+                    if math.abs(up:Dot(ref)) > 0.95 then ref = Vector3.new(1, 0, 0) end
+                    local right = up:Cross(ref).Unit
+                    local back = right:Cross(up).Unit
+                    return CFrame.fromMatrix((startPos + endPos) * 0.5, right, up, back)
+                end
+
+                local function kneePosition(hip, foot, lengthUpper, lengthLower, outward)
+                    local delta = foot - hip
+                    local rawDistance = delta.Magnitude
+                    local axis = rawDistance > 0.001 and delta.Unit or outward
+                    -- Зажимаем стопу в физически достижимый интервал двух жёстких звеньев.
+                    local minimum = math.abs(lengthUpper - lengthLower) + 0.001
+                    local maximum = math.max(minimum, lengthUpper + lengthLower - 0.001)
+                    local distance = math.clamp(rawDistance, minimum, maximum)
+                    local actualFoot = hip + axis * distance
+                    local along = (lengthUpper * lengthUpper - lengthLower * lengthLower + distance * distance) / (2 * distance)
+                    local rise = math.sqrt(math.max(0, lengthUpper * lengthUpper - along * along))
+                    local perpendicular = outward - axis * outward:Dot(axis)
+                    if perpendicular.Magnitude < 0.001 then
+                        local up = Vector3.new(0, 1, 0)
+                        perpendicular = up - axis * up:Dot(axis)
+                    end
+                    perpendicular = perpendicular.Unit
+                    if perpendicular.Y < 0 then perpendicular = -perpendicular end
+                    return hip + axis * along + perpendicular * rise, actualFoot
+                end
+
+                -- Актуатор поднимает настоящий трактор, а не HipHeight персонажа.
+                local desired = seat.Position + Vector3.new(0, math.clamp(maxLegHeight + 1, 1, 20), 0)
+                local direction = seat.CFrame.LookVector
+                direction = Vector3.new(direction.X, 0, direction.Z)
+                if direction.Magnitude < 0.001 then direction = Vector3.new(0, 0, -1) else direction = direction.Unit end
+                local phase = 0
+                local walkBlend = 0
+                local accumulator = 0
+                local ownerTime = 0
+                local warned = false
+                state.conn = RunService.Heartbeat:Connect(function(dt)
+                    if not active(gen) then return end
+                    local success, message = pcall(function()
+                        if LP.Character ~= character or not seat.Parent or hum.Health <= 0 then
+                            error("Character or tractor changed.")
+                        end
+                        if hum.SeatPart ~= seat then error("You left the tractor seat.") end
+                        if seat:IsA("VehicleSeat") then
+                            pcall(function()
+                                seat.Throttle = 0
+                                seat.Steer = 0
+                                seat.ThrottleFloat = 0
+                                seat.SteerFloat = 0
+                            end)
+                        end
+                        accumulator += math.min(dt, 0.1)
+                        if accumulator < 0.05 then return end
+                        local step = math.min(accumulator, 0.1)
+                        accumulator = 0
+                        -- Газ и поворот считаем от самого паука, а не от камеры:
+                        -- в первом лице можно свободно смотреть, движение не уносит.
+                        local throttle, turn = readMoveInput()
+                        local moving = math.abs(throttle) > 0.05
+                        if turn ~= 0 then
+                            local ang = turn * TURN_RATE * step
+                            local c, sn = math.cos(ang), math.sin(ang)
+                            direction = Vector3.new(direction.X * c - direction.Z * sn, 0, direction.X * sn + direction.Z * c).Unit
+                        end
+                        if moving then
+                            local drift = Vector3.new(desired.X - seat.Position.X, 0, desired.Z - seat.Position.Z)
+                            if drift.Magnitude > 10 then
+                                local bounded = drift.Unit * 10
+                                desired = Vector3.new(seat.Position.X + bounded.X, desired.Y, seat.Position.Z + bounded.Z)
+                            end
+                            desired = desired + direction * throttle * 18 * step
+                            phase += step * 7 * math.abs(throttle)
+                        end
+                        local blendTarget = moving and 1 or 0
+                        walkBlend = walkBlend + (blendTarget - walkBlend) * math.min(1, step * 8)
+                        position.Position = desired
+                        orientation.CFrame = CFrame.lookAt(Vector3.zero, direction).Rotation
+                        local look = seat.CFrame.LookVector
+                        local flat = Vector3.new(look.X, 0, look.Z)
+                        if flat.Magnitude < 0.001 then flat = direction end
+                        local centerPos = seat.Position + Vector3.new(0, seat.Size.Y * 0.5 - bodyHeight * 0.5, 0)
+                        local center = CFrame.lookAt(centerPos, centerPos + flat.Unit)
+                        for _, item in ipairs(pieces) do
+                            if not item.toy.Parent or not item.part.Parent then error("A toy was removed.") end
+                        end
+                        -- Поддон всегда ровно под реальным сиденьем, независимо от походки.
+                        local body = pieces[1]
+                        local bodyGoal = center * bodyTip * body.bounds:Inverse()
+                        body.position.Position = bodyGoal.Position
+                        body.orientation.CFrame = bodyGoal.Rotation
+                        for _, side in ipairs(sides) do
+                            local group = legGroups[side]
+                            local upper, lower = group.upper, group.lower
+                            local sideSign = side:find("left", 1, true) and -1 or 1
+                            local frontSign = side:find("front", 1, true) and -1 or 1
+                            local diagonal = (side == "leftfront" or side == "rightback") and 1 or -1
+                            local hip = Vector3.new(sideSign * bodyWidth * 0.5, -bodyHeight * 0.5, frontSign * bodyDepth * 0.33)
+                            -- Передние и задние ноги разводим так же, как боковые: бедро
+                            -- уходит наружу, голень свисает от колена.
+                            local outward = Vector3.new(sideSign, 0, frontSign * 0.42).Unit
+                            local stride = math.cos(phase) * lower.height * 0.32 * diagonal * walkBlend
+                            local lift = math.max(0, math.sin(phase) * diagonal) * lower.height * 0.25 * walkBlend
+                            local foot = hip + outward * (upper.height * 0.98) + Vector3.new(0, -lower.height * 0.92 + lift, stride)
+                            local knee, adjustedFoot = kneePosition(hip, foot, upper.height, lower.height, outward)
+                            local upperGoal = center * segmentFrame(hip, knee) * upper.tip * upper.bounds:Inverse()
+                            local lowerGoal = center * segmentFrame(knee, adjustedFoot) * lower.tip * lower.bounds:Inverse()
+                            upper.position.Position = upperGoal.Position
+                            upper.orientation.CFrame = upperGoal.Rotation
+                            lower.position.Position = lowerGoal.Position
+                            lower.orientation.CFrame = lowerGoal.Rotation
+                        end
+                        -- Восстанавливаемся и после захвата/смещения, даже если Touched не сработал.
+                        for _, item in ipairs(pieces) do
+                            if (item.part.Position - item.position.Position).Magnitude > 3 then requestRecovery(item.part) end
+                        end
+                        ownerTime += step
+                        if ownerTime >= 3 then
+                            ownerTime = 0
+                            local events = ReplicatedStorage:FindFirstChild("GrabEvents")
+                            local remote = events and events:FindFirstChild("SetNetworkOwner")
+                            local uncertain = false
+                            local parts = { drivePart }
+                            for _, item in ipairs(pieces) do parts[#parts + 1] = item.part end
+                            for _, part in ipairs(parts) do
+                                local good, age = pcall(function() return part.ReceiveAge end)
+                                if good and age > 0.2 then uncertain = true end
+                                if remote then pcall(function() remote:FireServer(part, part.CFrame) end) end
+                            end
+                            if uncertain and not warned then
+                                warned = true
+                                notify("Spider", "Ownership unclear; movement may not replicate.")
+                            end
+                        end
+                    end)
+                    if not success then stopWith(gen, "Spider stopped: " .. tostring(message)) end
+                end)
+                notify("Spider", "Tractor seat plus four jointed spider legs. W/S to walk, A/D to turn; the camera does not drag you around.")
+            end
+
+            box:AddToggle("PetsSpider", {
+                Text = "Spider Pet",
+                Default = false,
+                Callback = function(value)
+                    state.generation += 1
+                    local gen = state.generation
+                    state.enabled = value
+                    cleanup()
+                    if not value then return end
+                    if state.working then stopWith(gen, "Wait for the previous spawn to finish."); return end
+                    state.working = true
+                    task.spawn(function()
+                        local ok, err = pcall(function() startVehicle(gen) end)
+                        state.working = false
+                        if not ok then stopWith(gen, "Spider error: " .. tostring(err)) end
+                    end)
+                end,
+            })
+
+            lib:OnUnload(function()
+                state.enabled = false
+                state.generation += 1
+                cleanup()
+            end)
+        end
+
         do
                 local espConfig = State.ESPConfig
 
@@ -46941,8 +47532,8 @@ Escape Timer: %*]]
 
                 Graphics:AddDropdown("BoostFPSOptions", {
                         Text = "Disable",
-                        Values = { "Materials", "Textures", "Reflections", "Shadows", "Particles", "Meshes", "Accessories", "Lighting", "Quality", "Collisions", "HumanoidAnim", "Technology", "Materials2022", "Environment", "Highlights", "Terrain", "MeshDetail", "HumanoidDisplay", "FloatingUI" },
-                        Default = { "Materials", "Textures", "Reflections", "Shadows", "Particles", "Meshes", "Accessories", "Lighting", "Quality", "Collisions", "HumanoidAnim", "Technology", "Materials2022", "Environment", "Highlights", "Terrain", "MeshDetail", "HumanoidDisplay", "FloatingUI" },
+                        Values = { "Materials", "Textures", "Reflections", "Shadows", "Particles", "Meshes", "Accessories", "Quality", "HumanoidAnim", "Technology", "Materials2022", "Environment", "Highlights", "Terrain", "MeshDetail", "HumanoidDisplay", "FloatingUI" },
+                        Default = { "Materials", "Textures", "Reflections", "Shadows", "Particles", "Meshes", "Accessories", "Quality", "HumanoidAnim", "Technology", "Materials2022", "Environment", "Highlights", "Terrain", "MeshDetail", "HumanoidDisplay", "FloatingUI" },
                         Multi = true,
                         AllowNull = true,
                         Callback = Hub.SetBoostFPSOptions,
@@ -50472,6 +51063,203 @@ Escape Timer: %*]]
                 })
         end
 
+        -- // Settings: custom GUI background image from a URL / asset ID.
+        -- // ONE image stretched over the WHOLE window, drawn ON TOP of the UI
+        -- // (semi-transparent, like on the reference screenshot): it covers the
+        -- // sidebar and the content area evenly, and the text stays readable
+        -- // through it. The sidebar column and the content container are solid
+        -- // panels inside the window, so an image placed underneath would be
+        -- // invisible -- hence the overlay approach.
+        -- // Popups (dropdowns, context menus, notification history, groupbox
+        -- // popouts) stay clean: no image inside them.
+        -- // No labels, no tooltips: an input, a slider and two buttons only.
+        do
+            local box = Tabs.Settings:AddLeftGroupbox("Background", "image")
+
+            local windowFrame = lib.MainFrame
+
+            -- default background: illuminated road in a forest at night
+            local DEFAULT_BACKGROUND_LINK = "https://img.magnific.com/free-photo/illuminated-road-forest-night-time_23-2148282343.jpg?semt=ais_hybrid&w=740&q=80"
+
+            -- the single overlay: one ImageLabel on top of the whole window
+            local overlay
+
+            local function currentVisibility()
+                local dd = options and options.BackgroundTransparency
+                local v = dd and dd.Value or 15
+                return math.clamp(v, 0, 100)
+            end
+
+            -- resolve any user input into a ready-to-use image asset:
+            -- http(s) links are downloaded once and cached via getcustomasset,
+            -- rbxassetid:// and plain numbers are used as-is
+            local assetCache = {}
+            local pending = {}
+
+            local function resolveAsset(value, callback)
+                if typeof(value) == "number" then
+                    callback("rbxassetid://" .. tostring(value))
+                    return
+                end
+                local link = tostring(value or ""):match("^%s*(.-)%s*$")
+                if link == "" then
+                    callback(nil)
+                    return
+                end
+                if not link:match("^https?://") then
+                    callback(link:match("^rbxassetid://") and link or "rbxassetid://" .. link)
+                    return
+                end
+                if assetCache[link] then
+                    callback(assetCache[link])
+                    return
+                end
+                if pending[link] then
+                    table.insert(pending[link], callback)
+                    return
+                end
+                pending[link] = { callback }
+                task.spawn(function()
+                    local result
+                    pcall(function()
+                        local name = "LazyHub_bg_" .. link:gsub("[^%w%._-]", "_"):sub(-160)
+                        local path = "LazyHub/assets/" .. name
+                        if not (isfile and isfile(path)) then
+                            local ok, data = pcall(function()
+                                return game:HttpGet(link)
+                            end)
+                            if ok and type(data) == "string" and #data > 0 and writefile then
+                                writefile(path, data)
+                            end
+                        end
+                        if getcustomasset and isfile and isfile(path) then
+                            result = getcustomasset(path)
+                        end
+                    end)
+                    if not result then
+                        -- executor without file access: let Roblox try the link directly
+                        result = link
+                    end
+                    assetCache[link] = result
+                    for _, cb in ipairs(pending[link]) do
+                        task.spawn(cb, result)
+                    end
+                    pending[link] = nil
+                end)
+            end
+
+            local function ensureOverlay()
+                if overlay and overlay.Parent then
+                    return overlay
+                end
+                overlay = Instance.new("ImageLabel")
+                overlay.Name = "WindowImageOverlay"
+                overlay.BackgroundTransparency = 1
+                overlay.AnchorPoint = Vector2.new(0.5, 0.5)
+                overlay.Position = UDim2.fromScale(0.5, 0.5)
+                overlay.Size = UDim2.fromScale(1, 1)
+                overlay.ScaleType = Enum.ScaleType.Stretch
+                overlay.Visible = false
+                overlay.ZIndex = 5
+                -- one copy on top of everything inside the window; popups and the
+                -- notification area live in separate ScreenGui layers (Floats/
+                -- Overlay, ZIndex 10/20) and stay above, so they stay clean
+                overlay.Parent = windowFrame
+                return overlay
+            end
+
+            local function applyVisibility()
+                if overlay and overlay.Parent then
+                    -- slider shows visibility; ImageTransparency is its inverse
+                    overlay.ImageTransparency = 1 - (currentVisibility() / 100)
+                end
+            end
+
+            local function clearBackground()
+                if overlay then
+                    overlay.Visible = false
+                    overlay.Image = ""
+                end
+                resolveAssetInputVar82("Background removed", "Settings")
+            end
+
+            local function applyBackground(value)
+                if not (windowFrame and windowFrame.Parent) then
+                    resolveAssetInputVar82("Window is not open", "Settings")
+                    return
+                end
+                resolveAsset(value, function(asset)
+                    if not asset then
+                        clearBackground()
+                        return
+                    end
+                    local lab = ensureOverlay()
+                    lab.Image = asset
+                    lab.Visible = true
+                    applyVisibility()
+                    resolveAssetInputVar82("Background applied", "Settings")
+                end)
+            end
+
+            box:AddInput("BackgroundImageLink", {
+                Text = "Background Link/Image ID",
+                Default = DEFAULT_BACKGROUND_LINK,
+                Placeholder = "https://... or rbxassetid://...",
+                ClearTextOnFocus = false,
+            })
+
+            box:AddButton({
+                Text = "Apply Background",
+                Func = function()
+                    local dd = options and options.BackgroundImageLink
+                    applyBackground(dd and dd.Value or "")
+                end,
+            })
+
+            box:AddButton({
+                Text = "Remove Background",
+                Func = function()
+                    clearBackground()
+                end,
+            })
+
+            box:AddSlider("BackgroundTransparency", {
+                Text = "Background Visibility",
+                Default = 15,
+                Min = 0,
+                Max = 100,
+                Rounding = 0,
+                Compact = true,
+                Suffix = "%",
+                Callback = function(v)
+                    applyVisibility()
+                end,
+            })
+
+            -- apply the default background automatically on load (silent, no popup)
+            task.spawn(function()
+                local waited = 0
+                while not (windowFrame and windowFrame.Parent) and waited < 5 do
+                    task.wait(0.1)
+                    waited += 0.1
+                end
+                local dd = options and options.BackgroundImageLink
+                local link = dd and dd.Value
+                if not link or link == "" then
+                    link = DEFAULT_BACKGROUND_LINK
+                end
+                resolveAsset(link, function(asset)
+                    if not asset or not (windowFrame and windowFrame.Parent) then
+                        return
+                    end
+                    local lab = ensureOverlay()
+                    lab.Image = asset
+                    lab.Visible = true
+                    applyVisibility()
+                end)
+            end)
+        end
+
         do
                 local Notifications = Tabs.Settings:AddRightGroupbox("Notifications", "bell-ring")
 
@@ -50857,11 +51645,13 @@ Rejoined: %rejoinedPlayer%, %listCount%]],
         end
 
         lib2:SetDefaultTheme({
-                BackgroundColor = Color3.fromRGB(11, 17, 26),
-                MainColor = Color3.fromRGB(19, 28, 41),
-                AccentColor = Color3.fromRGB(93, 158, 238),
-                OutlineColor = Color3.fromRGB(36, 51, 71),
-                FontColor = Color3.fromRGB(233, 242, 252),
+                -- Discord palette: dark #1A1A1E + blurple #5865F2, pairs with
+                -- the deep-navy night forest background
+                BackgroundColor = Color3.fromRGB(26, 26, 30),
+                MainColor = Color3.fromRGB(26, 26, 30),
+                AccentColor = Color3.fromRGB(88, 101, 242),
+                OutlineColor = Color3.fromRGB(41, 42, 45),
+                FontColor = Color3.fromRGB(255, 255, 255),
                 FontFace = "GothamMedium",
         })
 
@@ -51174,6 +51964,816 @@ Rejoined: %rejoinedPlayer%, %listCount%]],
 
                         Hub.NotifyEvent("Player Rejoined", { rejoinedPlayer = Hub.FormatPlayer(player), listCount = #miscVar }, "Player Rejoined")
                 end)
+        end
+
+        -- // Map Changer v3: seasonal map makeovers for the Visual tab.
+        -- // All sounds are built-in rbxasset:// engine assets (they always load and
+        -- // are never moderated away); no external sound/particle asset IDs at all.
+        -- // No labels, no tooltips, no custom particle texture: only the dropdown,
+        -- // the toggle, and two compact sliders. Footprints sit slightly ABOVE the
+        -- // ground plane (like the original) so they are always visible.
+        do
+            local Lighting = game:GetService("Lighting")
+            local RunService = game:GetService("RunService")
+            local SoundService = game:GetService("SoundService")
+            local Players = game:GetService("Players")
+            local LP = localPlayer or Players.LocalPlayer
+
+            local box = Tabs.Visual:AddLeftGroupbox("Map Changer", "map")
+
+            -- built-in engine footstep fallback (used by Roblox's own RbxCharacterSounds)
+            local STEP_SOUND = "rbxasset://sounds/action_footsteps_plastic.mp3"
+            local JUMP_SOUND = "rbxasset://sounds/action_jump_land.mp3"
+            -- verified snow step audio (public SoundEffect assets):
+            --   7965263099 "Sound Effect: Walking on snow" by Zivao (4s, crunch)
+            --   6455511884 "Snow hit sound effect" by boxrum (1s, soft thud)
+            local SNOW_STEPS = {
+                "rbxassetid://7965263099",
+                "rbxassetid://6455511884",
+            }
+            -- verified snowflake texture (public Image asset, "Snowflake flipbook")
+            local SNOWFLAKE_TEX = "rbxassetid://14443362047"
+            -- verified soft blue sky panel (public Image, "SunlessRight" by Yourius):
+            -- one image on all six faces, exactly like the original winter script
+            local WINTER_SKY_TEX = "rbxassetid://591058823"
+
+            local SeasonState = {
+                On = false,
+                Current = nil,
+                Saved = nil,
+                Objs = {},     -- instances to remove on clear (folders, clouds, textures...)
+                Conns = {},    -- RBXScriptConnections
+                Sounds = {},   -- Sound instances
+                FootParts = {},-- footprint parts
+                LastFoot = 0,
+                Applying = false,
+            }
+
+            local function seasonNotify(text)
+                resolveAssetInputVar82(text, "Map Changer")
+            end
+
+            local function wClearList(list)
+                for _, o in ipairs(list) do
+                    pcall(function()
+                        if typeof(o) == "Instance" and o.Parent then o:Destroy() end
+                    end)
+                end
+                table.clear(list)
+            end
+
+            local function wDisconnect()
+                for _, c in ipairs(SeasonState.Conns) do
+                    pcall(function() c:Disconnect() end)
+                end
+                table.clear(SeasonState.Conns)
+            end
+
+            local function clearSeason()
+                wDisconnect()
+                wClearList(SeasonState.Objs)
+                wClearList(SeasonState.FootParts)
+                for _, s in ipairs(SeasonState.Sounds) do
+                    pcall(function() s:Stop() s:Destroy() end)
+                end
+                table.clear(SeasonState.Sounds)
+            end
+
+            -- ==== Season profiles ====
+            -- texTop/texSide: built-in engine textures, always loadable.
+            local SEASONS = {
+                Winter = {
+                    name = "Winter",
+                    clockTime = 14, brightness = 3.2,
+                    ambient = Color3.fromRGB(200, 220, 240),
+                    outdoorAmbient = Color3.fromRGB(175, 200, 230),
+                    colorShiftTop = Color3.fromRGB(230, 245, 255),
+                    colorShiftBottom = Color3.fromRGB(190, 215, 235),
+                    exposure = 0.25, shadowSoftness = 0.55,
+                    fogColor = Color3.fromRGB(200, 230, 245), fogStart = 40, fogEnd = 650,
+                    latitude = 55,
+                    envDiffuse = 1, envSpecular = 0.5,
+                    sky = WINTER_SKY_TEX,
+                    atmosphere = { density = 0.35, offset = 0.2, color = Color3.fromRGB(200, 225, 245), decay = Color3.fromRGB(160, 195, 225), glare = 0.22, haze = 2.4 },
+                    clouds = { cover = 0.55, density = 0.4, color = Color3.fromRGB(240, 245, 255) },
+                    bloom = { intensity = 0.45, size = 64, threshold = 0.8 },
+                    cc = { brightness = 0.06, contrast = 0.1, saturation = 0.08, tint = Color3.fromRGB(230, 242, 255) },
+                    sunRays = { intensity = 0.06, spread = 0.55 },
+                    dof = { farIntensity = 0.12, focusDistance = 40, inFocusRadius = 30 },
+                    partTint = Color3.fromRGB(235, 245, 255), tintAlpha = 0.55,
+                    mat = Enum.Material.Snow,
+                    particleColor = Color3.fromRGB(255, 255, 255),
+                    particleTex = SNOWFLAKE_TEX,
+                    particleAcc = -16, particleRate = 1.0,
+                    windVol = 0.3, windSpeed = 1,
+                    stepVolume = 0.22, stepPitch = 1.05,
+                    stepSounds = SNOW_STEPS,
+                    footprintColor = Color3.fromRGB(175, 195, 215),
+                },
+                Autumn = {
+                    name = "Autumn",
+                    clockTime = 16, brightness = 2.4,
+                    ambient = Color3.fromRGB(215, 185, 150),
+                    outdoorAmbient = Color3.fromRGB(200, 170, 135),
+                    colorShiftTop = Color3.fromRGB(255, 220, 175),
+                    colorShiftBottom = Color3.fromRGB(190, 155, 115),
+                    exposure = 0.1, shadowSoftness = 0.4,
+                    fogColor = Color3.fromRGB(225, 195, 160), fogStart = 30, fogEnd = 520,
+                    latitude = 30,
+                    atmosphere = { density = 0.42, offset = 0.25, color = Color3.fromRGB(215, 185, 150), decay = Color3.fromRGB(190, 150, 105), glare = 0.35, haze = 3.2 },
+                    clouds = { cover = 0.65, density = 0.45, color = Color3.fromRGB(245, 225, 200) },
+                    bloom = { intensity = 0.35, size = 48, threshold = 0.85 },
+                    cc = { brightness = 0.02, contrast = 0.08, saturation = -0.05, tint = Color3.fromRGB(255, 230, 200) },
+                    sunRays = { intensity = 0.1, spread = 0.6 },
+                    dof = { farIntensity = 0.1, focusDistance = 35, inFocusRadius = 25 },
+                    partTint = Color3.fromRGB(205, 130, 55), tintAlpha = 0.5,
+                    mat = Enum.Material.LeafyGrass,
+                    particleColor = Color3.fromRGB(220, 140, 45),
+                    particleAcc = -9, particleRate = 0.7,
+                    windVol = 0.24, windSpeed = 0.95,
+                    stepVolume = 0.16, stepPitch = 0.95,
+                    footprintColor = Color3.fromRGB(180, 125, 70),
+                },
+                Spring = {
+                    name = "Spring",
+                    clockTime = 10, brightness = 2.8,
+                    ambient = Color3.fromRGB(190, 220, 190),
+                    outdoorAmbient = Color3.fromRGB(175, 210, 180),
+                    colorShiftTop = Color3.fromRGB(235, 255, 235),
+                    colorShiftBottom = Color3.fromRGB(185, 220, 190),
+                    exposure = 0.15, shadowSoftness = 0.45,
+                    fogColor = Color3.fromRGB(205, 240, 215), fogStart = 50, fogEnd = 700,
+                    latitude = 20,
+                    atmosphere = { density = 0.3, offset = 0.2, color = Color3.fromRGB(200, 235, 210), decay = Color3.fromRGB(165, 205, 175), glare = 0.18, haze = 2.0 },
+                    clouds = { cover = 0.45, density = 0.35, color = Color3.fromRGB(245, 252, 248) },
+                    bloom = { intensity = 0.55, size = 72, threshold = 0.75 },
+                    cc = { brightness = 0.04, contrast = 0.06, saturation = 0.14, tint = Color3.fromRGB(235, 255, 240) },
+                    sunRays = { intensity = 0.08, spread = 0.5 },
+                    dof = { farIntensity = 0.08, focusDistance = 45, inFocusRadius = 35 },
+                    partTint = Color3.fromRGB(150, 215, 130), tintAlpha = 0.45,
+                    mat = Enum.Material.Grass,
+                    particleColor = Color3.fromRGB(255, 200, 235),
+                    particleAcc = -5, particleRate = 0.55,
+                    windVol = 0.18, windSpeed = 1.05,
+                    stepVolume = 0.14, stepPitch = 1.1,
+                    footprintColor = Color3.fromRGB(150, 200, 140),
+                },
+                Summer = {
+                    name = "Summer",
+                    clockTime = 12, brightness = 3.5,
+                    ambient = Color3.fromRGB(255, 240, 205),
+                    outdoorAmbient = Color3.fromRGB(245, 230, 195),
+                    colorShiftTop = Color3.fromRGB(255, 250, 220),
+                    colorShiftBottom = Color3.fromRGB(230, 205, 165),
+                    exposure = 0.3, shadowSoftness = 0.25,
+                    fogColor = Color3.fromRGB(245, 235, 205), fogStart = 70, fogEnd = 900,
+                    latitude = 10,
+                    atmosphere = { density = 0.25, offset = 0.15, color = Color3.fromRGB(235, 225, 195), decay = Color3.fromRGB(215, 195, 150), glare = 0.45, haze = 1.6 },
+                    clouds = { cover = 0.25, density = 0.3, color = Color3.fromRGB(255, 252, 245) },
+                    bloom = { intensity = 0.6, size = 80, threshold = 0.7 },
+                    cc = { brightness = 0.05, contrast = 0.05, saturation = 0.12, tint = Color3.fromRGB(255, 248, 225) },
+                    sunRays = { intensity = 0.14, spread = 0.7 },
+                    dof = { farIntensity = 0.06, focusDistance = 60, inFocusRadius = 45 },
+                    partTint = Color3.fromRGB(190, 205, 90), tintAlpha = 0.35,
+                    mat = Enum.Material.Sand,
+                    particleColor = Color3.fromRGB(255, 245, 200),
+                    particleAcc = -3, particleRate = 0.3,
+                    windVol = 0.14, windSpeed = 1.15,
+                    stepVolume = 0.1, stepPitch = 1.15,
+                    footprintColor = Color3.fromRGB(215, 200, 150),
+                },
+            }
+            local SEASON_ORDER = { "Winter", "Autumn", "Spring", "Summer" }
+
+            -- ==== Save / restore lighting ====
+            local function saveLighting()
+                local L = Lighting
+                local s = {
+                    Ambient = L.Ambient, Brightness = L.Brightness, ClockTime = L.ClockTime,
+                    ColorShift_Bottom = L.ColorShift_Bottom, ColorShift_Top = L.ColorShift_Top,
+                    ExposureCompensation = L.ExposureCompensation, FogColor = L.FogColor,
+                    FogEnd = L.FogEnd, FogStart = L.FogStart, GeographicLatitude = L.GeographicLatitude,
+                    OutdoorAmbient = L.OutdoorAmbient, ShadowSoftness = L.ShadowSoftness,
+                }
+                local at = L:FindFirstChildOfClass("Atmosphere")
+                if at then
+                    s.At = { Density = at.Density, Offset = at.Offset, Color = at.Color, Decay = at.Decay, Glare = at.Glare, Haze = at.Haze }
+                end
+                local sky = L:FindFirstChildOfClass("Sky")
+                if sky then
+                    s.Sky = {
+                        Bk = sky.SkyboxBk, Dn = sky.SkyboxDn, Ft = sky.SkyboxFt,
+                        Lf = sky.SkyboxLf, Rt = sky.SkyboxRt, Up = sky.SkyboxUp,
+                        Sun = sky.SunAngularSize, Stars = sky.StarCount,
+                    }
+                end
+                return s
+            end
+
+            local function restoreLighting(saved)
+                if not saved then return end
+                local L = Lighting
+                pcall(function()
+                    for k, v in pairs(saved) do
+                        if k ~= "At" and k ~= "Sky" and L[k] ~= nil then
+                            L[k] = v
+                        end
+                    end
+                end)
+                for _, ch in ipairs(L:GetChildren()) do
+                    if ch:GetAttribute("LazyHub_Season") then pcall(function() ch:Destroy() end) end
+                end
+                if saved.At then
+                    local at = L:FindFirstChildOfClass("Atmosphere")
+                    if at then
+                        pcall(function()
+                            at.Density = saved.At.Density; at.Offset = saved.At.Offset
+                            at.Color = saved.At.Color; at.Decay = saved.At.Decay
+                            at.Glare = saved.At.Glare; at.Haze = saved.At.Haze
+                        end)
+                    end
+                end
+                if saved.Sky then
+                    local sky = L:FindFirstChildOfClass("Sky")
+                    if sky then
+                        pcall(function()
+                            sky.SkyboxBk = saved.Sky.Bk; sky.SkyboxDn = saved.Sky.Dn
+                            sky.SkyboxFt = saved.Sky.Ft; sky.SkyboxLf = saved.Sky.Lf
+                            sky.SkyboxRt = saved.Sky.Rt; sky.SkyboxUp = saved.Sky.Up
+                            sky.SunAngularSize = saved.Sky.Sun; sky.StarCount = saved.Sky.Stars
+                        end)
+                    end
+                end
+            end
+
+            -- ==== Apply lighting from a season profile ====
+            local function applySeasonLook(S)
+                local L = Lighting
+                L.ClockTime = S.clockTime
+                L.Brightness = S.brightness
+                L.Ambient = S.ambient
+                L.OutdoorAmbient = S.outdoorAmbient
+                L.ColorShift_Top = S.colorShiftTop
+                L.ColorShift_Bottom = S.colorShiftBottom
+                L.ExposureCompensation = S.exposure
+                L.ShadowSoftness = S.shadowSoftness
+                L.FogColor = S.fogColor
+                L.FogStart = S.fogStart
+                L.FogEnd = S.fogEnd
+                L.GeographicLatitude = S.latitude
+                if S.envDiffuse then
+                    pcall(function()
+                        L.EnvironmentDiffuseScale = S.envDiffuse
+                        L.EnvironmentSpecularScale = S.envSpecular or 0.5
+                    end)
+                end
+
+                -- winter skybox: one verified image on all six faces, like the original
+                if S.sky then
+                    local sky = L:FindFirstChildOfClass("Sky")
+                    if not sky then
+                        sky = Instance.new("Sky")
+                        sky:SetAttribute("LazyHub_Season", true)
+                        sky.Parent = L
+                        table.insert(SeasonState.Objs, sky)
+                    end
+                    pcall(function()
+                        sky.SkyboxBk = S.sky
+                        sky.SkyboxDn = S.sky
+                        sky.SkyboxFt = S.sky
+                        sky.SkyboxLf = S.sky
+                        sky.SkyboxRt = S.sky
+                        sky.SkyboxUp = S.sky
+                        sky.SunAngularSize = 11
+                        sky.MoonAngularSize = 0
+                        sky.StarCount = 0
+                    end)
+                end
+
+                local at = L:FindFirstChildOfClass("Atmosphere")
+                if not at then
+                    at = Instance.new("Atmosphere")
+                    at:SetAttribute("LazyHub_Season", true)
+                    at.Parent = L
+                end
+                at.Density = S.atmosphere.density
+                at.Offset = S.atmosphere.offset
+                at.Color = S.atmosphere.color
+                at.Decay = S.atmosphere.decay
+                at.Glare = S.atmosphere.glare
+                at.Haze = S.atmosphere.haze
+
+                local function fx(className, props)
+                    local e = Instance.new(className)
+                    e:SetAttribute("LazyHub_Season", true)
+                    for k, v in pairs(props) do e[k] = v end
+                    e.Parent = L
+                end
+                fx("BloomEffect", { Intensity = S.bloom.intensity, Size = S.bloom.size, Threshold = S.bloom.threshold })
+                fx("ColorCorrectionEffect", {
+                    Brightness = S.cc.brightness, Contrast = S.cc.contrast, Saturation = S.cc.saturation,
+                    TintColor = S.cc.tint,
+                })
+                fx("SunRaysEffect", { Intensity = S.sunRays.intensity, Spread = S.sunRays.spread })
+                fx("DepthOfFieldEffect", { FarIntensity = S.dof.farIntensity, FocusDistance = S.dof.focusDistance, InFocusRadius = S.dof.inFocusRadius, NearIntensity = 0 })
+
+                local terrain = workspace:FindFirstChildOfClass("Terrain")
+                if terrain then
+                    local clouds = terrain:FindFirstChildOfClass("Clouds")
+                    if not clouds then
+                        clouds = Instance.new("Clouds")
+                        clouds:SetAttribute("LazyHub_Season", true)
+                        clouds.Parent = terrain
+                        table.insert(SeasonState.Objs, clouds)
+                    end
+                    clouds.Enabled = true
+                    clouds.Cover = S.clouds.cover
+                    clouds.Density = S.clouds.density
+                    clouds.Color = S.clouds.color
+                end
+            end
+
+            -- ==== Particles across the map ====
+            -- Winter uses the verified Snowflake flipbook texture (same as the
+            -- original script); other seasons keep the plain colored default, which
+            -- reads well for leaves/petals at small sizes.
+            local function addEmitter(parent, cfg, S)
+                local att = Instance.new("Attachment")
+                att.Parent = parent
+                local pe = Instance.new("ParticleEmitter")
+                if S.particleTex then
+                    pe.Texture = S.particleTex
+                end
+                pe.Rate = cfg.rate or 80
+                pe.Lifetime = NumberRange.new(cfg.lifeMin or 7, cfg.lifeMax or 14)
+                pe.Speed = NumberRange.new(cfg.spdMin or 3, cfg.spdMax or 10)
+                pe.SpreadAngle = Vector2.new(cfg.spread or 180, cfg.spread or 180)
+                pe.Rotation = NumberRange.new(0, 360)
+                pe.RotSpeed = NumberRange.new(-60, 60)
+                pe.Size = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, cfg.sizeMin or 0.2),
+                    NumberSequenceKeypoint.new(0.4, cfg.sizeMax or 0.5),
+                    NumberSequenceKeypoint.new(1, (cfg.sizeMin or 0.2) * 0.7),
+                })
+                pe.Transparency = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 0.05),
+                    NumberSequenceKeypoint.new(0.7, 0.35),
+                    NumberSequenceKeypoint.new(1, 1),
+                })
+                pe.Color = ColorSequence.new(S.particleColor)
+                pe.LightEmission = 0.2
+                pe.LightInfluence = 0.15
+                pe.Acceleration = Vector3.new(0, cfg.acc or S.particleAcc, 0)
+                pe.Drag = 0.2
+                pe.EmissionDirection = Enum.NormalId.Bottom
+                pe.Parent = att
+                return pe
+            end
+
+            local function spawnMapParticles(S)
+                local folder = Instance.new("Folder")
+                folder.Name = "LazyHub_SeasonMap"
+                folder.Parent = workspace
+                table.insert(SeasonState.Objs, folder)
+
+                local rateMul = S.particleRate
+                local rings = {
+                    { r = 0, h = 45, n = 1, rate = 160, size = 0.55 },
+                    { r = 35, h = 40, n = 8, rate = 70, size = 0.4 },
+                    { r = 70, h = 48, n = 10, rate = 50, size = 0.35 },
+                    { r = 110, h = 55, n = 12, rate = 35, size = 0.3 },
+                }
+                local anchors = {}
+                for _, ring in ipairs(rings) do
+                    for i = 1, ring.n do
+                        local ang = (i / ring.n) * math.pi * 2
+                        local off = Vector3.new(math.cos(ang) * ring.r, ring.h, math.sin(ang) * ring.r)
+                        local part = Instance.new("Part")
+                        part.Anchored = true
+                        part.CanCollide = false
+                        part.CanQuery = false
+                        part.CanTouch = false
+                        part.Transparency = 1
+                        part.Size = Vector3.new(6, 1, 6)
+                        part.Parent = folder
+                        addEmitter(part, {
+                            rate = math.max(1, math.floor(ring.rate * rateMul + 0.5)), sizeMin = ring.size * 0.5, sizeMax = ring.size,
+                            spdMin = 4, spdMax = 12, acc = S.particleAcc, spread = 180,
+                        }, S)
+                        addEmitter(part, {
+                            rate = math.max(1, math.floor(ring.rate * rateMul * 0.25 + 0.5)), sizeMin = ring.size, sizeMax = ring.size * 1.6,
+                            spdMin = 2, spdMax = 6, acc = S.particleAcc * 0.5, lifeMin = 10, lifeMax = 18,
+                        }, S)
+                        table.insert(anchors, { part = part, offset = off })
+                    end
+                end
+
+                table.insert(SeasonState.Conns, RunService.Heartbeat:Connect(function()
+                    if not SeasonState.On then return end
+                    local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+                    if not hrp then return end
+                    local base = hrp.Position
+                    for _, a in ipairs(anchors) do
+                        if a.part.Parent then
+                            a.part.CFrame = CFrame.new(base + a.offset)
+                        end
+                    end
+                end))
+                return folder
+            end
+
+            -- ==== Ground tinting across the map ====
+            -- v3: no Texture instances (their asset IDs were broken anyway) — only a
+            -- color+material pass, which is 100% reliable and instant to revert.
+            local function applySeasonTextures(S)
+                local function cover(part)
+                    if not part:IsA("BasePart") then return end
+                    if part.Transparency >= 0.95 then return end
+                    if part.Size.X < 2 or part.Size.Z < 2 then return end
+                    if part.Parent and part.Parent:IsA("Accessory") then return end
+                    for _, plr in ipairs(Players:GetPlayers()) do
+                        if plr.Character and part:IsDescendantOf(plr.Character) then return end
+                    end
+                    if part:IsDescendantOf(workspace.CurrentCamera) then return end
+                    if part:GetAttribute("LazyHub_SeasonColor") then return end
+                    pcall(function()
+                        part:SetAttribute("LazyHub_SeasonColor", true)
+                        part:SetAttribute("LazyHub_OldColor", part.Color:ToHex())
+                        part:SetAttribute("LazyHub_OldMat", part.Material.Name)
+                        part.Color = part.Color:Lerp(S.partTint, S.tintAlpha)
+                        if part.Material ~= Enum.Material.Glass and part.Material ~= Enum.Material.Neon then
+                            part.Material = S.mat
+                        end
+                    end)
+                end
+
+                task.spawn(function()
+                    local list = {}
+                    for _, d in ipairs(workspace:GetDescendants()) do
+                        if d:IsA("BasePart") then
+                            list[#list + 1] = d
+                        end
+                    end
+                    local BATCH = 60
+                    for i = 1, #list do
+                        if not SeasonState.On or SeasonState.Current ~= S.name then return end
+                        cover(list[i])
+                        if i % BATCH == 0 then
+                            task.wait()
+                        end
+                    end
+                    table.insert(SeasonState.Conns, workspace.DescendantAdded:Connect(function(d)
+                        if not SeasonState.On or SeasonState.Current ~= S.name then return end
+                        if d:IsA("BasePart") then
+                            task.defer(cover, d)
+                        end
+                    end))
+                end)
+            end
+
+            -- ==== Season sounds: engine assets only ====
+            -- Wind: the engine "FreeFalling" loop pitched way down and quiet reads as
+            -- a soft wind ambience; it is a built-in file, so it can never fail to
+            -- load or turn out to be a completely different audio.
+            local function playSeasonSounds(S)
+                local s = Instance.new("Sound")
+                s.Name = "LazyHub_SeasonAmb"
+                s.SoundId = "rbxasset://sounds/action_falling.ogg"
+                s.Volume = S.windVol
+                s.PlaybackSpeed = 0.35
+                s.Looped = true
+                s.Parent = SoundService
+                s:Play()
+                table.insert(SeasonState.Sounds, s)
+            end
+
+            -- ==== Footprints ====
+            -- Flat parts 0.05 studs ABOVE the ground (original behavior): visible on
+            -- every surface, never buried, never above the character.
+            local function setupFootprints(S)
+                local rayParams = RaycastParams.new()
+                rayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+                local function updateFilter(char)
+                    local exclude = {}
+                    local mapFolder = workspace:FindFirstChild("LazyHub_SeasonMap")
+                    if mapFolder then exclude[#exclude + 1] = mapFolder end
+                    for _, plr in ipairs(Players:GetPlayers()) do
+                        if plr.Character then exclude[#exclude + 1] = plr.Character end
+                    end
+                    if char then exclude[#exclude + 1] = char end
+                    rayParams.FilterDescendantsInstances = exclude
+                end
+
+                local function groundPos(origin)
+                    updateFilter(nil)
+                    local result = workspace:Raycast(origin, Vector3.new(0, -12, 0), rayParams)
+                    if result then
+                        return result.Position + result.Normal * 0.05
+                    end
+                    return origin - Vector3.new(0, 3, 0)
+                end
+
+                -- step sounds: season pool (e.g. real snow crunch in winter) with the
+                -- engine footstep as a fallback; landing always uses the engine jump
+                local stepPool = {}
+                if S.stepSounds then
+                    for _, id in ipairs(S.stepSounds) do
+                        local s = Instance.new("Sound")
+                        s.Name = "LazyHub_SeasonStep"
+                        s.SoundId = id
+                        s.Volume = S.stepVolume
+                        s.RollOffMaxDistance = 40
+                        s.Parent = SoundService
+                        table.insert(stepPool, s)
+                        table.insert(SeasonState.Sounds, s)
+                    end
+                end
+                local stepSound = Instance.new("Sound")
+                stepSound.Name = "LazyHub_SeasonStep"
+                stepSound.SoundId = STEP_SOUND
+                stepSound.Volume = S.stepVolume
+                stepSound.Parent = SoundService
+                table.insert(SeasonState.Sounds, stepSound)
+
+                local landSound = Instance.new("Sound")
+                landSound.Name = "LazyHub_SeasonStep"
+                landSound.SoundId = JUMP_SOUND
+                landSound.Volume = S.stepVolume
+                landSound.Parent = SoundService
+                table.insert(SeasonState.Sounds, landSound)
+
+                local function playStep(isJump)
+                    -- pick a random pool sound; fall back to the engine footstep if
+                    -- the audio asset failed to load (IsLoaded check)
+                    local s
+                    if isJump then
+                        s = landSound
+                    else
+                        s = stepSound
+                        if #stepPool > 0 then
+                            local pick = stepPool[math.random(1, #stepPool)]
+                            if pick.IsLoaded or pick.TimeLength > 0 then
+                                s = pick
+                            end
+                        end
+                    end
+                    pcall(function()
+                        s.TimePosition = 0
+                        if isJump then
+                            s.Volume = S.stepVolume + 0.06
+                            s.PlaybackSpeed = 0.85 + math.random() * 0.1
+                        else
+                            s.Volume = S.stepVolume * 0.7 + math.random() * 0.06
+                            s.PlaybackSpeed = S.stepPitch + math.random() * 0.12
+                        end
+                        s:Play()
+                    end)
+                end
+
+                local function makePrint(pos, look, isJump)
+                    local p = Instance.new("Part")
+                    p.Name = "LazyHub_SeasonFootprint"
+                    p.Anchored = true
+                    p.CanCollide = false
+                    p.CanQuery = false
+                    p.CanTouch = false
+                    p.CastShadow = false
+                    p.Material = Enum.Material.SmoothPlastic
+                    p.Color = S.footprintColor
+                    p.Transparency = 0.25
+                    if isJump then
+                        p.Size = Vector3.new(2.4, 0.05, 2.4)
+                        p.CFrame = CFrame.new(pos)
+                    else
+                        p.Size = Vector3.new(0.65, 0.04, 1.15)
+                        local cf = CFrame.new(pos)
+                        if look then
+                            cf = CFrame.lookAt(pos, pos + look)
+                        end
+                        p.CFrame = cf
+                    end
+                    p.Parent = workspace
+                    table.insert(SeasonState.FootParts, p)
+                    task.spawn(function()
+                        for i = 1, 24 do
+                            if not p.Parent then return end
+                            p.Transparency = 0.25 + i * 0.03
+                            task.wait(0.18)
+                        end
+                        pcall(function() p:Destroy() end)
+                    end)
+                    while #SeasonState.FootParts > 50 do
+                        local old = table.remove(SeasonState.FootParts, 1)
+                        pcall(function() if old then old:Destroy() end end)
+                    end
+                end
+
+                local function hookChar(char)
+                    local hum = char:WaitForChild("Humanoid", 5)
+                    local hrp = char:WaitForChild("HumanoidRootPart", 5)
+                    if not hum or not hrp then return end
+
+                    table.insert(SeasonState.Conns, hum.StateChanged:Connect(function(_, new)
+                        if not SeasonState.On then return end
+                        if new == Enum.HumanoidStateType.Landed then
+                            local now = os.clock()
+                            if now - SeasonState.LastFoot < 0.12 then return end
+                            SeasonState.LastFoot = now
+                            updateFilter(char)
+                            local ray = workspace:Raycast(hrp.Position, Vector3.new(0, -12, 0), rayParams)
+                            local pos = ray and (ray.Position + ray.Normal * 0.05) or (hrp.Position - Vector3.new(0, 3, 0))
+                            makePrint(pos, nil, true)
+                            playStep(true)
+                        end
+                    end))
+
+                    local lastStep = 0
+                    local foot = 1
+                    table.insert(SeasonState.Conns, RunService.Heartbeat:Connect(function()
+                        if not SeasonState.On then return end
+                        if hum.MoveDirection.Magnitude < 0.12 then return end
+                        if hum.FloorMaterial == Enum.Material.Air then return end
+                        local now = os.clock()
+                        local interval = hum.WalkSpeed > 18 and 0.26 or 0.38
+                        if now - lastStep < interval then return end
+                        lastStep = now
+                        foot = -foot
+                        local pos = groundPos(hrp.Position)
+                        local side = hrp.CFrame.RightVector * foot * 0.4
+                        makePrint(pos + side, hrp.CFrame.LookVector, false)
+                        playStep(false)
+                    end))
+                end
+
+                if LP.Character then task.spawn(hookChar, LP.Character) end
+                table.insert(SeasonState.Conns, LP.CharacterAdded:Connect(function(c)
+                    task.wait(0.35)
+                    if SeasonState.On then hookChar(c) end
+                end))
+            end
+
+            -- ==== Enable / disable / switch seasons ====
+            local function stripSeasonParts()
+                for _, d in ipairs(workspace:GetDescendants()) do
+                    if d:IsA("BasePart") and d:GetAttribute("LazyHub_SeasonColor") then
+                        pcall(function()
+                            local hex = d:GetAttribute("LazyHub_OldColor")
+                            if hex then d.Color = Color3.fromHex(hex) end
+                            local mat = d:GetAttribute("LazyHub_OldMat")
+                            if mat then d.Material = Enum.Material[mat] or d.Material end
+                            d:SetAttribute("LazyHub_SeasonColor", nil)
+                        end)
+                    end
+                end
+            end
+
+            local function applySeason(seasonKey)
+                local S = SEASONS[seasonKey]
+                if not S then return end
+                if SeasonState.Applying then return end
+                SeasonState.Applying = true
+                task.spawn(function()
+                    local ok, err = pcall(function()
+                        if SeasonState.On then
+                            -- instant hot-switch: strip the old season, restore the
+                            -- pristine baseline, then apply the new one on top
+                            stripSeasonParts()
+                            clearSeason()
+                            restoreLighting(SeasonState.Saved)
+                            SeasonState.Saved = saveLighting()
+                        else
+                            SeasonState.Saved = saveLighting()
+                        end
+                        SeasonState.On = true
+                        SeasonState.Current = seasonKey
+                        applySeasonLook(S)
+                        spawnMapParticles(S)
+                        applySeasonTextures(S)
+                        playSeasonSounds(S)
+                        setupFootprints(S)
+                        seasonNotify(S.name .. " enabled")
+                    end)
+                    SeasonState.Applying = false
+                    if not ok then
+                        seasonNotify("Season error: " .. tostring(err))
+                    end
+                end)
+            end
+
+            local function disableSeason()
+                if not SeasonState.On then return end
+                task.spawn(function()
+                    local ok = pcall(function()
+                        stripSeasonParts()
+                        clearSeason()
+                        restoreLighting(SeasonState.Saved)
+                        SeasonState.Saved = nil
+                        SeasonState.On = false
+                        SeasonState.Current = nil
+                        seasonNotify("Map Changer off, map restored")
+                    end)
+                    if not ok then
+                        seasonNotify("Error while disabling: check console")
+                    end
+                end)
+            end
+
+            -- ==== UI: dropdown + toggle + two sliders, nothing else ====
+            local seasonNames = {}
+            for _, key in ipairs(SEASON_ORDER) do
+                seasonNames[#seasonNames + 1] = SEASONS[key].name
+            end
+
+            box:AddDropdown("MapSeasonSelect", {
+                Values = seasonNames,
+                Default = 1,
+                Multi = false,
+                Text = "Season",
+                Callback = function(selected)
+                    -- instant hot-switch while enabled
+                    if SeasonState.On and selected and SeasonState.Current ~= selected then
+                        applySeason(selected)
+                    end
+                end,
+            })
+
+            box:AddToggle("MapSeasonEnabled", {
+                Text = "Enable Map Changer",
+                Default = false,
+                Callback = function(on)
+                    if on then
+                        local dd = options and options.MapSeasonSelect
+                        local selected = (dd and dd.Value) or SEASON_ORDER[1]
+                        applySeason(selected)
+                    else
+                        disableSeason()
+                    end
+                end,
+            })
+
+            box:AddSlider("SeasonDensity", {
+                Text = "Particle Density",
+                Default = 100,
+                Min = 30,
+                Max = 250,
+                Rounding = 0,
+                Compact = true,
+                Callback = function(v)
+                    local scale = v / 100
+                    for _, o in ipairs(SeasonState.Objs) do
+                        if o:IsA("Folder") and o.Name == "LazyHub_SeasonMap" then
+                            for _, p in ipairs(o:GetChildren()) do
+                                for _, d in ipairs(p:GetDescendants()) do
+                                    if d:IsA("ParticleEmitter") then
+                                        local base = d:GetAttribute("BaseRate")
+                                        if not base then
+                                            base = d.Rate
+                                            d:SetAttribute("BaseRate", base)
+                                        end
+                                        d.Rate = math.max(1, math.floor(base * scale + 0.5))
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end,
+            })
+
+            box:AddSlider("SeasonVolume", {
+                Text = "Sound Volume",
+                Default = 100,
+                Min = 0,
+                Max = 100,
+                Rounding = 0,
+                Compact = true,
+                Suffix = "%",
+                Callback = function(v)
+                    local scale = v / 100
+                    for _, s in ipairs(SeasonState.Sounds) do
+                        if s and s.Parent then
+                            local base = s:GetAttribute("BaseVol")
+                            if not base then
+                                base = s.Volume
+                                s:SetAttribute("BaseVol", base)
+                            end
+                            s.Volume = base * scale
+                        end
+                    end
+                end,
+            })
+
+            lib:OnUnload(function()
+                if SeasonState.On then
+                    stripSeasonParts()
+                end
+                clearSeason()
+                if SeasonState.Saved then
+                    restoreLighting(SeasonState.Saved)
+                end
+                SeasonState.Saved = nil
+                SeasonState.On = false
+            end)
         end
 
         resolveAssetInputVar82("Script loaded in " .. math.round((tick() - getgenv().LoadTime) * 100) / 100 .. " seconds", "LazyHub", 71450094482101)
