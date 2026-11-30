@@ -45667,8 +45667,32 @@ Escape Timer: %*]]
                 })
         end
 
-        -- // Pets: Spider (ported from message.txt "Spiderman 2")
-        -- // Groupbox inside the Toys tab. Only one pet for now: Spider.
+        -- // Pets: pick the mount from one dropdown — Spider / Car.
+        -- // Every pet is a rideable machine assembled ONLY from real toys: the
+        -- // tractor is the chassis you sit on; the rest is spawned as real
+        -- // toys, so other players see the whole model. The two old flying
+        -- // mounts are removed — only the spider and the car remain, both
+        -- // rebuilt to look real: the spider has high knees above its body
+        -- // like a live spider, the car has a hood, windshield, roof, doors
+        -- // and four wheels standing exactly on the ground, spinning and
+        -- // steering.
+        -- // Spawn order: every part except the tractor spawns RIGHT IN
+        -- // FRONT of the player at chest height, is grabbed IMMEDIATELY —
+        -- // the next part is not spawned until the current one is
+        -- // confirmed ours — and is then parked ABOVE THE PLAYER'S HEAD in
+        -- // five stacks (columns), so nothing piles up, falls or spawns far
+        -- // away. After the whole model has spawned, each toy is checked
+        -- // ONCE: a toy that is already ours is never re-grabbed; a toy
+        -- // that is not ours is grabbed in place, or the player teleports
+        -- // to it first when it is out of reach.
+        -- // Toy budget: 18 toys off the plot (the tractor included); on the
+        -- // player's OWN plot (плот) the budget grows to 100 toys and both
+        -- // models build bigger and prettier. Spawned toys are searched
+        -- // BOTH in the street folder (NickSpawnedInToys) and in the plot
+        -- // folder (PlotItems), so the pet builds fine everywhere.
+        -- // Getting off the tractor no longer destroys anything: the pet
+        -- // parks in place and keeps its shape, and control returns when
+        -- // the player sits back down.
         do
             local Players           = game:GetService("Players")
             local RunService        = game:GetService("RunService")
@@ -45676,17 +45700,29 @@ Escape Timer: %*]]
             local UserInputService  = game:GetService("UserInputService")
             local LocalPlayer       = localPlayer or Players.LocalPlayer
             local LP                = LocalPlayer
+            local TRACTOR_NAME      = "TractorGreen"
+            local PALLET_NAME       = "PalletLightBrown"
             local STAIR_NAME        = "LadderLightBrown"
-            local TURN_RATE         = 2.2 -- рад/с, поворот паука от A/D
+            local COCONUT_NAME      = "FoodCoconut"
+            local SHURIKEN_NAME     = "NinjaShuriken"
+            local PENCIL_NAME       = "ToolPencil"
+            local BOOMBOX_NAME      = "Boombox"
+            local CAN_NAME          = "FoodSodaCan"
+            local TOY_CAP           = 18  -- лимит игрушек вне плота (включая трактор)
+            local PLOT_TOY_CAP      = 100 -- на своём плоту лимит поднят до 100
+            local STAGING_COLUMNS   = 5   -- игрушки стоят над головой в 5 стаков
+            local speedScale        = 1
 
-            -- Sub-tab structure: ready for more pets later (Spider is the first one)
-            local petsTabs = Tabs.Toys:AddLeftTabbox("Pets")
-            local box = petsTabs:AddTab("Spider", "bug")
             local state = {
-                enabled = false, generation = 0, working = false,
+                enabled = false, generation = 0, working = false, pending = nil, kind = "Pets",
+                petKind = "Spider", animStyle = "Classic", plotMode = false, stagedCount = 0,
                 toys = {}, attachments = {}, touchConnections = {},
                 recoveryTimes = {}, collisions = {}, colors = {},
                 conn = nil, hum = nil, seat = nil,
+                -- КАЖДЫЙ граб детали — только один раз: после него деталь
+                -- считается нашей и повторно не грабится. Точка возврата
+                -- игрока — куда телепортируем его обратно после отьема.
+                reclaims = {}, ownerMonitor = nil, returnCF = nil,
             }
 
             local function notify(title, text)
@@ -45695,6 +45731,52 @@ Escape Timer: %*]]
 
             local function active(gen)
                 return state.enabled and gen == state.generation and not lib.Unloaded
+            end
+
+            -- Плот игрока: участок в workspace.Plots, которым он владеет. Всё,
+            -- что игрок спавнит на своём плоту, сервер кладёт в папку этого
+            -- плота внутри workspace.PlotItems, а не в уличную папку
+            -- «NickSpawnedInToys» — поэтому искать игрушки надо в обеих папках.
+            local function myPlotFolder()
+                local plots = workspace:FindFirstChild("Plots")
+                local items = workspace:FindFirstChild("PlotItems")
+                if not (plots and items) then return nil, nil end
+                for _, plot in ipairs(plots:GetChildren()) do
+                    local sign = plot:FindFirstChild("PlotSign")
+                    local owners = sign and sign:FindFirstChild("ThisPlotsOwners")
+                    if owners then
+                        for _, owner in ipairs(owners:GetChildren()) do
+                            if owner:IsA("StringValue") and owner.Value == LP.Name then
+                                return items:FindFirstChild(plot.Name), plot
+                            end
+                        end
+                    end
+                end
+                return nil, nil
+            end
+
+            -- Стоит ли игрок на своём плоту. Главный сигнал — флаг InOwnedPlot
+            -- на самом игроке; если флага нет, определяем по опоре под ногами.
+            local function isOnPlot()
+                local flag = LP:FindFirstChild("InOwnedPlot")
+                local okFlag, flagValue = pcall(function() return flag.Value end)
+                if okFlag and type(flagValue) == "boolean" then return flagValue end
+                local folder, plot = myPlotFolder()
+                if not (folder or plot) then return false end
+                local character = LP.Character
+                local root = character and character:FindFirstChild("HumanoidRootPart")
+                if not root then return false end
+                local params = RaycastParams.new()
+                params.FilterType = Enum.RaycastFilterType.Exclude
+                params.FilterDescendantsInstances = { character }
+                local hit = workspace:Raycast(root.Position + Vector3.new(0, 1, 0), Vector3.new(0, -30, 0), params)
+                if not hit then return false end
+                local node = hit.Instance
+                while node and node ~= workspace do
+                    if node == plot or node == folder then return true end
+                    node = node.Parent
+                end
+                return false
             end
 
             local function disconnect(c)
@@ -45708,9 +45790,15 @@ Escape Timer: %*]]
             end
 
             local function cleanup()
+                if state.ownerMonitor then
+                    disconnect(state.ownerMonitor); state.ownerMonitor = nil
+                end
+                state.reclaims = {}; state.returnCF = nil
+                state.reclaimBusy = false; state.ownerMonitorCheck = nil
                 disconnect(state.conn); state.conn = nil
                 for _, conn in ipairs(state.touchConnections) do disconnect(conn) end
                 state.touchConnections = {}; state.recoveryTimes = {}
+                state.stagedCount = 0
                 for _, obj in ipairs(state.attachments) do pcall(function() obj:Destroy() end) end
                 state.attachments = {}
                 for part, old in pairs(state.collisions) do
@@ -45732,49 +45820,190 @@ Escape Timer: %*]]
 
             local function stopWith(gen, text)
                 if gen ~= state.generation then return end
-                state.enabled = false; state.generation += 1
+                state.enabled = false; state.pending = nil; state.generation += 1
                 local stopped = state.generation
-                cleanup(); notify("Spider", text)
+                local kind = state.kind
+                cleanup(); notify(kind, text)
                 task.defer(function()
-                    local t = lib.Toggles and lib.Toggles.PetsSpider
-                    if state.generation == stopped and t and t.Value then t:SetValue(false) end
+                    local tg = lib.Options and lib.Options.PetsEnabled
+                    if state.generation == stopped and tg and tg.Value then tg:SetValue(false) end
                 end)
             end
 
-            -- Запросы ограничены по одному на управляемую сборку: сервер сам решает,
-            -- кому отдать network ownership, клиент это не обходит.
-            local function requestRecovery(part)
-                if not state.enabled or not part or not part.Parent then return end
-                local now = os.clock()
-                if now - (state.recoveryTimes[part] or -math.huge) < 0.5 then return end
-                state.recoveryTimes[part] = now
-                local folder = ReplicatedStorage:FindFirstChild("GrabEvents")
-                local remote = folder and folder:FindFirstChild("SetNetworkOwner")
-                if remote then pcall(function() remote:FireServer(part, part.CFrame) end) end
+            -- КЭШ ВЛАДЕНИЯ, как State.PartOwnerCache в луп-рэгдолле:
+            -- нашли тег PartOwner один раз — дальше читаем кэш, FindFirstChild
+            -- каждый кадр не нужен.
+            local partOwnerCache = {}
+
+            -- НАША ЛИ ДЕТАЛЬ — ТОЛЬКО ПО ТЕГУ PartOwner, как в луп-рэгдолле
+            -- (Hub.IsPartOwner). ReceiveAge НЕ используется: у детали, чью
+            -- физику сервер временно отдал нам, он 0 (казалась «нашей», и её
+            -- НЕ грабили, когда надо), а у нашей детали в чужой симуляции —
+            -- наоборот. Из-за этого наши детали грабились повторно
+            -- бесконечно и паук разваливался. Тег — единственный честный
+            -- признак: игра сама ставит его владельцу.
+            local function isOurPart(part)
+                if not part then return false end
+                local cached = partOwnerCache[part]
+                if cached and cached.Parent then
+                    return cached.Value == LP.Name
+                end
+                local tag = part:FindFirstChild("PartOwner")
+                if not tag and part.Parent then
+                    tag = part.Parent:FindFirstChild("PartOwner", true)
+                end
+                if tag then
+                    partOwnerCache[part] = tag
+                    return tag.Value == LP.Name
+                end
+                return false
             end
 
-            local function watchForPlayerTouch(toy, controlledPart, gen)
-                local descendants = toy:GetDescendants()
-                if toy:IsA("BasePart") then descendants[#descendants + 1] = toy end
-                for _, piece in ipairs(descendants) do
-                    if piece:IsA("BasePart") then
-                        pcall(function()
-                            local conn = piece.Touched:Connect(function(hit)
-                                if not active(gen) or not hit or not hit.Parent then return end
-                                local current = hit
-                                while current and current ~= workspace do
-                                    local player = current:IsA("Model") and Players:GetPlayerFromCharacter(current)
-                                    if player then
-                                        if player ~= LP then requestRecovery(controlledPart) end
-                                        return
-                                    end
-                                    current = current.Parent
-                                end
-                            end)
-                            state.touchConnections[#state.touchConnections + 1] = conn
-                        end)
-                    end
+            -- Потеря владения = смена тега PartOwner на чужое имя.
+            -- Раньше сравнение с ReceiveAge видело потерю там, где её нет
+            -- (мы в тот момент не симулировали деталь), и монитор грабил
+            -- ДАЖЕ НАШИ детали — сборку срывало с AlignPosition.
+            local function physicsOurs(part)
+                return isOurPart(part)
+            end
+
+            local function grabRemote()
+                local folder = ReplicatedStorage:FindFirstChild("GrabEvents")
+                return folder and folder:FindFirstChild("SetNetworkOwner")
+            end
+
+            -- КАК КИДАТЬ REMOTE — в точности как Hub.Grab в луп-рэгдолле.
+            -- Второй аргумент SetNetworkOwner — НЕ part.CFrame! Это ЛИНИЯ
+            -- ГРАБА: CFrame на «глазах» игрока (root + 1.593 вверх),
+            -- смотрящая на предсказанную позицию детали (позиция +
+            -- скорость * пинг, как Hub.PredictCFrame). part.CFrame сервер
+            -- молча отклонял — овнер не возвращался, лапа не возвращалась.
+            -- root ищем и как realHrp (Hub.Char предпочитает его).
+            local function fireGrab(remote, part)
+                local character = LP.Character
+                local root = character
+                    and (character:FindFirstChild("realHrp") or character:FindFirstChild("HumanoidRootPart"))
+                if not (root and root.Parent and part and part.Parent) then return false end
+                return pcall(function()
+                    local origin = (root.CFrame * CFrame.new(0, 1.593, 0)).Position
+                    local target = part.Position + part.AssemblyLinearVelocity
+                        * math.clamp(LP:GetNetworkPing(), 0, 0.35)
+                    remote:FireServer(part, CFrame.new(origin, target))
+                end)
+            end
+
+            -- ГРАБ КАК В ЛУП-РЭГДОЛЛЕ (Hub.Grab + Hub.SNO): правильная
+            -- линия граба, повтор каждые 0.25с ТОЛЬКО пока деталь не наша.
+            -- Тег стал нашим — стоп, навсегда (наше не грабим повторно).
+            local function claim(part, gen)
+                if not part or not part.Parent then return false end
+                if part.Anchored then return false end
+                if isOurPart(part) then return true end
+                local remote = grabRemote()
+                if not remote then return false end
+                local start = os.clock()
+                while active(gen) and part.Parent and not isOurPart(part)
+                    and os.clock() - start < 2.0 do
+                    fireGrab(remote, part)
+                    task.wait(0.25)
                 end
+                return part.Parent ~= nil and isOurPart(part)
+            end
+
+            -- ГРАБ УКРАДЕННОЙ ДЕТАЛИ — РОВНО ОДИН РАЗ. Пока мы сидим в
+            -- тракторе, деталь кто-то отнял (овнер больше не мы):
+            -- телепортируемся к детали, грабим её ОДНИМ запросом и сразу
+            -- возвращаем игрока на место. Наши детали не трогаем вообще.
+            local function reclaimStolenPart(part, gen)
+                if not active(gen) or not part or not part.Parent then return false end
+                if physicsOurs(part) then return true end
+                state.reclaims[part] = os.clock() -- время попытки: не спамим повтором
+                local remote = grabRemote()
+                if not remote then return false end
+                local character = LP.Character
+                local root = character and character:FindFirstChild("HumanoidRootPart")
+                if not (root and root.Parent) then return false end
+                -- Запоминаем, куда вернуть игрока.
+                if state.returnCF then
+                    pcall(function() state.returnCF = root.CFrame end)
+                else
+                    pcall(function()
+                        if state.seat and state.seat.Parent then
+                            state.returnCF = state.seat.CFrame * CFrame.new(0, 2.5, 0)
+                        else
+                            state.returnCF = root.CFrame
+                        end
+                    end)
+                end
+                local ok = false
+                local seated = state.hum and state.hum.SeatPart == state.seat
+                pcall(function()
+                    -- Дальеко и НЕ сидим в тракторе? Сначала к ней — граб
+                    -- вблизи надёжнее, сидящего игрока с сборки не срываем.
+                    if not seated and (part.Position - root.Position).Magnitude > 8 then
+                        root.CFrame = CFrame.lookAt(
+                            part.Position + Vector3.new(0, 0, 4), part.Position)
+                    end
+                end)
+                -- ГРАБИМ, ПОКА НЕ СТАНЕТ НАШЕЙ — как Hub.SNO в рэгдолле:
+                -- fireGrab каждые 0.25с, максимум 2с за заход. Линия граба
+                -- теперь правильная (от глаз игрока к детали) + телепорт
+                -- вблизи — сервер принимает и возвращает овнер.
+                local start = os.clock()
+                while active(gen) and part.Parent and not isOurPart(part)
+                    and os.clock() - start < 2.0 do
+                    fireGrab(remote, part)
+                    task.wait(0.25)
+                end
+                ok = part.Parent ~= nil and isOurPart(part)
+                -- Вернуть игрока на место — только если отрывали от земли.
+                if not seated and state.returnCF and root.Parent then
+                    pcall(function() root.CFrame = state.returnCF end)
+                end
+                state.returnCF = nil
+                return ok
+            end
+
+            -- ПОСТОЯННАЯ ПРОВЕРКА ОВНЕРА: монитор каждые 0.2с смотрит
+            -- ТОЛЬКО тег PartOwner. Тег наш — деталь не трогаем ВООБЩЕ
+            -- (ноль запросов, паук не разваливается). Тег сменился на
+            -- чужой (реально отняли) — reclaimStolenPart: телепорт,
+            -- граб 1 раз, возврат.
+            local function startOwnerMonitor(gen, drivePart, spec)
+                if state.ownerMonitor then return end
+                state.ownerMonitor = RunService.Heartbeat:Connect(function()
+                    if not active(gen) then return end
+                    if state.reclaimBusy then return end
+                    if state.ownerMonitorCheck and os.clock() < state.ownerMonitorCheck then return end
+                    state.ownerMonitorCheck = os.clock() + 0.2
+                    local ok = pcall(function()
+                        local parts = { drivePart }
+                        for _, item in ipairs(spec.pieces) do
+                            if item.part and item.part.Parent then parts[#parts + 1] = item.part end
+                        end
+                        local now = os.clock()
+                        for _, part in ipairs(parts) do
+                            if not part.Parent then continue end
+                            if physicsOurs(part) then
+                                state.reclaims[part] = nil -- реально наша → охраняем снова
+                            else
+                                -- не наша: грабнули недавно (метка времени) — ждём,
+                                -- не спамим; иначе — один граб с телепортом и возвратом
+                                local last = state.reclaims[part]
+                                if not last or now - last > 3 then
+                                    state.reclaimBusy = true
+                                    reclaimStolenPart(part, gen)
+                                    state.reclaimBusy = false
+                                    break
+                                end
+                            end
+                        end
+                    end)
+                    if not ok then
+                        state.reclaimBusy = false
+                        state.ownerMonitorCheck = nil
+                    end
+                end)
             end
 
             local function rootOf(toy)
@@ -45785,35 +46014,68 @@ Escape Timer: %*]]
                     or toy:FindFirstChildWhichIsA("BasePart", true)
             end
 
+            -- Спавн одной игрушки. Сервер кладёт её в одну из папок-инвентарей:
+            -- на своём плоту — в PlotItems[плот], вне его — в «NickSpawnedInToys».
+            -- Следим сразу за всеми папками, чтобы питомец собирался и в плоту,
+            -- и вне его; новые папки подхватываются на лету, а уже лежащие в них
+            -- игрушки — перепроверкой списка детей.
             local function spawnToy(name, cf, gen)
                 local menu = ReplicatedStorage:FindFirstChild("MenuToys")
                 local remote = menu and menu:FindFirstChild("SpawnToyRemoteFunction")
-                local inv = workspace:FindFirstChild(LP.Name .. "SpawnedInToys")
-                    or workspace:WaitForChild(LP.Name .. "SpawnedInToys", 8)
-                if not (remote and inv and active(gen)) then return nil, "Toy spawning service is unavailable." end
+                if not (remote and active(gen)) then return nil, "Toy spawning service is unavailable." end
+                local folders, watched, conns, found = {}, {}, {}, nil
+                local function watchFolder(folder)
+                    if not (folder and folder.Parent) or watched[folder] then return end
+                    watched[folder] = true
+                    folders[#folders + 1] = folder
+                    conns[#conns + 1] = folder.ChildAdded:Connect(function(child)
+                        if not found and child.Name == name then found = child end
+                    end)
+                end
+                local function rescanFolders()
+                    watchFolder(workspace:FindFirstChild(LP.Name .. "SpawnedInToys"))
+                    watchFolder(myPlotFolder())
+                end
                 local start = os.clock()
+                while active(gen) and os.clock() - start < 8 do
+                    rescanFolders()
+                    if #folders > 0 then break end
+                    task.wait(0.1)
+                end
+                if not active(gen) then return nil, "Cancelled." end
+                if #folders == 0 then return nil, "Toy spawning service is unavailable." end
                 while active(gen) and os.clock() - start < 12 do
                     local can = LP:FindFirstChild("CanSpawnToy")
                     if not can or can.Value then break end
                     task.wait(0.12)
                 end
                 local can = LP:FindFirstChild("CanSpawnToy")
-                if can and not can.Value then return nil, "Toy limit or cooldown blocked the spider spawn." end
+                if can and not can.Value then return nil, "Toy limit or cooldown blocked the pet spawn." end
                 if not active(gen) then return nil, "Cancelled." end
-                local found, failed, done = nil, nil, false
-                local conn = inv.ChildAdded:Connect(function(child)
-                    if not found and child.Name == name then found = child end
-                end)
+                -- Снимок старых игрушек, чтобы не спутать новую деталь со
+                -- уже собранными (имена у деталей повторяются).
+                local snapshot = {}
+                for _, folder in ipairs(folders) do
+                    for _, child in ipairs(folder:GetChildren()) do snapshot[child] = true end
+                end
+                local failed = nil
                 task.spawn(function()
                     local ok, err = pcall(function() remote:InvokeServer(name, cf, Vector3.zero) end)
                     if not ok then failed = tostring(err) end
-                    done = true
                 end)
                 start = os.clock()
-                while active(gen) and not found and not failed and os.clock() - start < 12 do task.wait(0.1) end
-                disconnect(conn)
+                while active(gen) and not found and not failed and os.clock() - start < 12 do
+                    rescanFolders()
+                    for _, folder in ipairs(folders) do
+                        for _, child in ipairs(folder:GetChildren()) do
+                            if not found and child.Name == name and not snapshot[child] then found = child end
+                        end
+                    end
+                    task.wait(0.1)
+                end
+                for _, conn in ipairs(conns) do disconnect(conn) end
                 if not found then
-                    return nil, failed or (done and ("Server did not spawn " .. name .. ". Check your toy slots.") or "Toy spawn timed out.")
+                    return nil, failed or ("Server did not spawn " .. name .. ". Check your toy slots.")
                 end
                 if not active(gen) then destroyToy(found); return nil, "Cancelled." end
                 state.toys[#state.toys + 1] = found
@@ -45826,21 +46088,39 @@ Escape Timer: %*]]
                 return found, part
             end
 
-            local function claim(part, gen)
-                if not part or part.Anchored or not part.Parent then return false end
-                local folder = ReplicatedStorage:FindFirstChild("GrabEvents")
-                local remote = folder and folder:FindFirstChild("SetNetworkOwner")
-                if not remote then return false end
-                local start = os.clock()
-                repeat
-                    pcall(function() remote:FireServer(part, part.CFrame) end)
-                    local owner = part:FindFirstChild("PartOwner") or (part.Parent and part.Parent:FindFirstChild("PartOwner", true))
-                    if owner and owner.Value == LP.Name then return true end
-                    local ok, age = pcall(function() return part.ReceiveAge end)
-                    if ok and age == 0 then return true end
-                    task.wait(0.1)
-                until not active(gen) or not part.Parent or os.clock() - start > 2
-                return false
+            -- СПАВН: деталь появляется ПРЯМО ПЕРЕД ИГРОКОМ на высоте груди —
+            -- близко, никогда «в бок» и никогда далеко. Пока текущая деталь
+            -- не подтверждена как наша, следующая не спавнится: игрушка не
+            -- успевает упасть и убежать до граба.
+            local function frontCF()
+                local character = LP.Character
+                local root = character and character:FindFirstChild("HumanoidRootPart")
+                if root and root.Parent then
+                    return root.CFrame * CFrame.new(0, 0.4, -2)
+                end
+                local seat = state.seat
+                if seat and seat.Parent then
+                    return seat.CFrame * CFrame.new(0, 1, -2)
+                end
+                return CFrame.new(0, 50, 0)
+            end
+
+            -- СЛОТ НАД ГОЛОВОЙ: схваченная деталь сразу улетает в свой слот —
+            -- пять колонн («стаков») над головой, ярус за ярусом, — и стоит
+            -- там ровно, не падая, пока не соберётся вся модель.
+            local function hoverSlot()
+                local character = LP.Character
+                local head = character and (character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart"))
+                local root = character and character:FindFirstChild("HumanoidRootPart")
+                local base = (head or root) and (head or root).Position or Vector3.new(0, 50, 0)
+                local n = state.stagedCount
+                state.stagedCount = n + 1
+                local column = n % STAGING_COLUMNS
+                local tier = math.floor(n / STAGING_COLUMNS)
+                local angle = column * (math.pi * 2 / STAGING_COLUMNS) + 0.5
+                local radius = 2.6
+                local pos = base + Vector3.new(math.cos(angle) * radius, 6 + tier * 4.2, math.sin(angle) * radius)
+                return CFrame.lookAt(pos, pos + Vector3.new(0, 0, -1))
             end
 
             -- Замеряем bounding box модели относительно управляемой части.
@@ -45866,7 +46146,8 @@ Escape Timer: %*]]
                 return CFrame.new(), size.Y, size.X, size.Z
             end
 
-            -- Лестница должна стоять вдоль отрезка: наибольшее измерение bbox -> ось Y.
+            -- Лестница (и любой длинный предмет) ставится вдоль отрезка:
+            -- наибольшее измерение bbox -> ось Y.
             local function uprightStair(size)
                 if size.X >= size.Y and size.X >= size.Z then
                     local wideX = size.Y >= size.Z
@@ -45914,17 +46195,1003 @@ Escape Timer: %*]]
                 end
                 if v.Magnitude < 0.05 then return 0, 0 end
                 if v.Magnitude > 1 then v = v.Unit end
-                return -v.Z, -v.X -- газ (W = +1) и поворот (A = +1)
+                return -v.Z, v.X -- газ (W = +1) и поворот (A = -1, влево)
             end
 
-            local function startVehicle(gen)
+            -- Перекрасить все части игрушки и отключить им коллизии (как раньше).
+            local function paintToys(toy, color)
+                pcall(function()
+                    local all = toy:GetDescendants()
+                    if toy:IsA("BasePart") then all[#all + 1] = toy end
+                    for _, piece in ipairs(all) do
+                        if piece:IsA("BasePart") then
+                            state.collisions[piece] = piece.CanCollide
+                            piece.CanCollide = false
+                            state.colors[piece] = piece.Color
+                            piece.Color = color
+                        end
+                    end
+                end)
+            end
+
+            -- Только перекраска (для трактора-шасси): физику не трогаем.
+            local function paintColor(toy, color)
+                pcall(function()
+                    local all = toy:GetDescendants()
+                    if toy:IsA("BasePart") then all[#all + 1] = toy end
+                    for _, piece in ipairs(all) do
+                        if piece:IsA("BasePart") then
+                            state.colors[piece] = piece.Color
+                            piece.Color = color
+                        end
+                    end
+                end)
+            end
+
+            -- Attachment + AlignPosition + AlignOrientation на каждую деталь сборки.
+            -- Если граб не удался, деталь всё равно остаётся в сборке — её заберёт
+            -- общий проход ensureOwnership после спавна.
+            local function rigPiece(toy, part, gen)
+                local ours = claim(part, gen)
+                local ok, res = pcall(function()
+                    local att = Instance.new("Attachment")
+                    state.attachments[#state.attachments + 1] = att
+                    att.Name = "KAOSPet3Attachment"; att.Parent = part
+                    local ap = Instance.new("AlignPosition")
+                    state.attachments[#state.attachments + 1] = ap
+                    ap.Name = "KAOSPet3Position"
+                    ap.Mode = Enum.PositionAlignmentMode.OneAttachment
+                    ap.Attachment0 = att
+                    ap.MaxForce = 4000000
+                    ap.MaxVelocity = 120
+                    ap.Responsiveness = 70
+                    ap.ApplyAtCenterOfMass = true
+                    ap.Position = part.CFrame.Position
+                    ap.Parent = part
+                    local ao = Instance.new("AlignOrientation")
+                    state.attachments[#state.attachments + 1] = ao
+                    ao.Name = "KAOSPet3Orientation"
+                    ao.Mode = Enum.OrientationAlignmentMode.OneAttachment
+                    ao.Attachment0 = att
+                    ao.MaxTorque = 4000000
+                    ao.Responsiveness = 70
+                    ao.CFrame = part.CFrame.Rotation
+                    ao.Parent = part
+                    return { toy = toy, part = part, att = att, position = ap, orientation = ao }
+                end)
+                if not ok then return nil, tostring(res) end
+                res.unowned = not ours
+                return res
+            end
+
+            -- Спавн с ригом: лимит по месту (18 вне плота, 100 на плоту).
+            -- Деталь спавнится прямо перед игроком, сразу грабится — и сразу
+            -- улетает в свой слот над головой: не падает, не мешает следующей.
+            local function spawnRigged(name, gen, color)
+                local cap = state.plotMode and PLOT_TOY_CAP or TOY_CAP
+                if #state.toys >= cap then return nil end
+                local toy, part = spawnToy(name, frontCF(), gen)
+                if not toy then return nil end
+                local handle, err = rigPiece(toy, part, gen)
+                if not handle then
+                    for i = #state.toys, 1, -1 do
+                        if state.toys[i] == toy then table.remove(state.toys, i) end
+                    end
+                    destroyToy(toy)
+                    return nil
+                end
+                if color then paintToys(toy, color) end
+                if not handle.unowned then
+                    local slot = hoverSlot()
+                    handle.position.Position = slot.Position
+                    handle.orientation.CFrame = slot.Rotation
+                end
+                return handle
+            end
+
+            -- Слить уже созданную деталь: убрать из учёта и уничтожить игрушку.
+            local function discard(handle)
+                for i = #state.toys, 1, -1 do
+                    if state.toys[i] == handle.toy then table.remove(state.toys, i) end
+                end
+                for i = #state.attachments, 1, -1 do
+                    local obj = state.attachments[i]
+                    if obj == handle.att or obj == handle.position or obj == handle.orientation then
+                        table.remove(state.attachments, i)
+                    end
+                end
+                pcall(function()
+                    local all = handle.toy:GetDescendants()
+                    if handle.toy:IsA("BasePart") then all[#all + 1] = handle.toy end
+                    for _, piece in ipairs(all) do
+                        if piece:IsA("BasePart") then
+                            state.collisions[piece] = nil
+                            state.colors[piece] = nil
+                        end
+                    end
+                end)
+                destroyToy(handle.toy)
+            end
+
+            local function measurePallet(handle)
+                local bounds, size = measureToy(handle.toy, handle.part)
+                local tip, height, width, depth = flatPallet(size)
+                handle.bounds = bounds; handle.tip = tip
+                handle.height = math.clamp(height, 0.2, 40)
+                handle.width = math.clamp(width, 0.5, 40)
+                handle.depth = math.clamp(depth, 0.5, 40)
+                return handle
+            end
+
+            local function measureLadder(handle)
+                local bounds, size = measureToy(handle.toy, handle.part)
+                local tip, length, _, thickness = uprightStair(size)
+                handle.bounds = bounds; handle.tip = tip
+                handle.length = math.clamp(length, 0.2, 40)
+                handle.thickness = math.clamp(thickness, 0.1, 20)
+                return handle
+            end
+
+            -- Свободный замер для игрушек произвольной формы (кокос, сюрикен,
+            -- бумбокс, банка): ориентацию не трогаем, запоминаем bbox и размер.
+            local function measureFree(handle)
+                local bounds, size = measureToy(handle.toy, handle.part)
+                handle.bounds = bounds
+                handle.tip = CFrame.new()
+                handle.size = size
+                handle.radius = math.max(size.X, size.Y, size.Z) * 0.5
+                return handle
+            end
+
+            -- Кадр, у которого локальная Y смотрит вдоль отрезка; переводим его
+            -- в собственные оси bbox каждой модели через её измеренный tip/bounds.
+            local function segmentFrame(startPos, endPos)
+                local delta = endPos - startPos
+                local up = delta.Magnitude > 0.001 and delta.Unit or Vector3.new(0, 1, 0)
+                local ref = Vector3.new(0, 0, 1)
+                if math.abs(up:Dot(ref)) > 0.95 then ref = Vector3.new(1, 0, 0) end
+                local right = up:Cross(ref).Unit
+                local back = right:Cross(up).Unit
+                return CFrame.fromMatrix((startPos + endPos) * 0.5, right, up, back)
+            end
+
+            -- Двухзвенный IK для ног: колено между бедром и стопой, выгнутое
+            -- дугой ВВЕРХ — оригинальная анимация паука. Расстояние зажимается
+            -- в физически достижимое, поэтому оба звена всегда точной длины и
+            -- ноги никогда не «ломаются» и не висят в воздухе.
+            local function kneePosition(hip, foot, lengthUpper, lengthLower, outward)
+                local delta = foot - hip
+                local rawDistance = delta.Magnitude
+                local axis = rawDistance > 0.001 and delta.Unit or outward
+                local minimum = math.abs(lengthUpper - lengthLower) + 0.001
+                local maximum = math.max(minimum, lengthUpper + lengthLower - 0.001)
+                local distance = math.clamp(rawDistance, minimum, maximum)
+                local actualFoot = hip + axis * distance
+                local along = (lengthUpper * lengthUpper - lengthLower * lengthLower + distance * distance) / (2 * distance)
+                local rise = math.sqrt(math.max(0, lengthUpper * lengthUpper - along * along))
+                local perpendicular = outward - axis * outward:Dot(axis)
+                if perpendicular.Magnitude < 0.001 then
+                    local up = Vector3.new(0, 1, 0)
+                    perpendicular = up - axis * up:Dot(axis)
+                end
+                perpendicular = perpendicular.Unit
+                if perpendicular.Y < 0 then perpendicular = -perpendicular end
+                return hip + axis * along + perpendicular * rise, actualFoot
+            end
+
+            -- Ставим лестницу (или любой «стержень») вдоль отрезка a->b
+            -- в системе координат center.
+            local function setSeg(handle, center, a, b)
+                local goal = center * segmentFrame(a, b) * handle.tip * handle.bounds:Inverse()
+                handle.position.Position = goal.Position
+                handle.orientation.CFrame = goal.Rotation
+            end
+
+            -- Ставим поддон «плашмя» в кадр frame системы center (наклоны — в frame).
+            local function setFlat(handle, center, frame)
+                local goal = center * frame * handle.tip * handle.bounds:Inverse()
+                handle.position.Position = goal.Position
+                handle.orientation.CFrame = goal.Rotation
+            end
+
+            -- Ставим игрушку произвольной формы центром bbox в точку pos
+            -- (система center); yaw — произвольный доворот вокруг вертикали.
+            local function setPoint(handle, center, pos, yaw)
+                local goal = center * CFrame.new(pos) * CFrame.Angles(0, yaw or 0, 0) * handle.bounds:Inverse()
+                handle.position.Position = goal.Position
+                handle.orientation.CFrame = goal.Rotation
+            end
+
+            -- ==================================================================
+            -- SPIDER: паук «как настоящий». ВОСЕМЬ ног (4 пары) стоят ПО КРУГУ
+            -- корпуса: передние смотрят вперёд-в стороны, средние — в стороны,
+            -- задние — назад-в стороны, как у живого паука. Анимация ног —
+            -- ОРИГИНАЛЬНАЯ: двухзвенный IK (kneePosition) выгибает колено
+            -- дугой вверх, стопы шагают по земле диагональным паучьим шагом,
+            -- звенья всегда точной длины. Грудь — поддон-панцирь, брюшко —
+            -- горб сзади, голова с глазами спереди. Вне плота 8 ног + панцирь
+            -- ровно в 18 игрушек; на плоту добавляются брюшко, голова, глаза,
+            -- педипальпы, клыки, шипы и бородавки (до 100).
+            -- ==================================================================
+            local function buildSpider(gen, seat)
+                local pieces, legs = {}, {}
+                local slotsBlocked = false
+                local scale = state.plotMode and 1.12 or 1 -- на плоту паук крупнее
+
+                local function tryLadder(color)
+                    if slotsBlocked then return nil end
+                    local handle = spawnRigged(STAIR_NAME, gen, color)
+                    if not handle then slotsBlocked = true; return nil end
+                    measureLadder(handle)
+                    pieces[#pieces + 1] = handle
+                    return handle
+                end
+
+                local function tryPallet(color)
+                    if slotsBlocked then return nil end
+                    local handle = spawnRigged(PALLET_NAME, gen, color)
+                    if not handle then slotsBlocked = true; return nil end
+                    measurePallet(handle)
+                    pieces[#pieces + 1] = handle
+                    return handle
+                end
+
+                local function tryFree(name, color)
+                    if slotsBlocked then return nil end
+                    local handle = spawnRigged(name, gen, color)
+                    if not handle then slotsBlocked = true; return nil end
+                    measureFree(handle)
+                    pieces[#pieces + 1] = handle
+                    return handle
+                end
+
+                -- «Стержень» из длинной игрушки произвольного типа (карандаш).
+                local function tryStick(name, color)
+                    if slotsBlocked then return nil end
+                    local handle = spawnRigged(name, gen, color)
+                    if not handle then slotsBlocked = true; return nil end
+                    measureLadder(handle)
+                    pieces[#pieces + 1] = handle
+                    return handle
+                end
+
+                -- Грудь — главный панцирь: без него паука не собрать.
+                local chest = tryPallet(Color3.fromRGB(30, 24, 20))
+                if not chest then
+                    return nil, "Toy slots ran out before the spider shell could spawn."
+                end
+
+                local legColor = Color3.fromRGB(52, 40, 30)
+                local pairCounter = 0
+                local function spawnLegPair(angleDeg)
+                    pairCounter += 1
+                    if slotsBlocked then pairCounter -= 1; return false end
+                    local spawned = {}
+                    local failed = false
+                    for _, sideSign in ipairs({ -1, 1 }) do
+                        for _, kindName in ipairs({ "upper", "lower" }) do
+                            local handle = tryLadder(legColor)
+                            if not handle then
+                                failed = true
+                                break
+                            end
+                            handle.legSide = sideSign
+                            handle.legKind = kindName
+                            handle.legPair = pairCounter
+                            spawned[#spawned + 1] = handle
+                        end
+                        if failed then break end
+                    end
+                    if failed then
+                        for _, handle in ipairs(spawned) do discard(handle) end
+                        slotsBlocked = true
+                        pairCounter -= 1
+                        return false
+                    end
+                    local upL, loL, upR, loR
+                    for _, handle in ipairs(spawned) do
+                        if handle.legSide == -1 and handle.legKind == "upper" then upL = handle end
+                        if handle.legSide == -1 and handle.legKind == "lower" then loL = handle end
+                        if handle.legSide == 1 and handle.legKind == "upper" then upR = handle end
+                        if handle.legSide == 1 and handle.legKind == "lower" then loR = handle end
+                    end
+                    legs[#legs + 1] = { side = -1, angle = math.rad(angleDeg), pair = pairCounter, upper = upL, lower = loL }
+                    legs[#legs + 1] = { side = 1, angle = math.rad(angleDeg), pair = pairCounter, upper = upR, lower = loR }
+                    return true
+                end
+
+                -- ВОСЕМЬ ног ПО КРУГУ корпуса: 40°, 75°, 105° и 140° от носа.
+                for _, angleDeg in ipairs({ 40, 75, 105, 140 }) do
+                    spawnLegPair(angleDeg)
+                end
+                if #legs < 4 then
+                    return nil, "Toy slots ran out before two pairs of spider legs could spawn."
+                end
+
+                -- Остальное — по бюджету: на плоту (до 100 игрушек) это брюшко,
+                -- голова и полный «камуфляж»; вне плота после восьми ног места
+                -- уже не остаётся — паук остаётся ногами и панцирем.
+                local abdomen = tryPallet(Color3.fromRGB(46, 32, 24))
+                local head = tryPallet(Color3.fromRGB(38, 28, 22))
+                local eyeL = tryFree(COCONUT_NAME, Color3.fromRGB(255, 56, 36))
+                local eyeR = tryFree(COCONUT_NAME, Color3.fromRGB(255, 56, 36))
+                local eyeFL = tryFree(CAN_NAME, Color3.fromRGB(255, 214, 160))
+                local eyeFR = tryFree(CAN_NAME, Color3.fromRGB(255, 214, 160))
+                local eyeBL = tryFree(CAN_NAME, Color3.fromRGB(255, 214, 160))
+                local eyeBR = tryFree(CAN_NAME, Color3.fromRGB(255, 214, 160))
+                local palpL = tryLadder(legColor)
+                local palpR = tryLadder(legColor)
+                local fangL = tryStick(PENCIL_NAME, Color3.fromRGB(22, 19, 16))
+                local fangR = tryStick(PENCIL_NAME, Color3.fromRGB(22, 19, 16))
+                local spikeFL = tryFree(SHURIKEN_NAME, Color3.fromRGB(164, 46, 36))
+                local spikeFR = tryFree(SHURIKEN_NAME, Color3.fromRGB(164, 46, 36))
+                local spikeBL = tryFree(SHURIKEN_NAME, Color3.fromRGB(164, 46, 36))
+                local spikeBR = tryFree(SHURIKEN_NAME, Color3.fromRGB(164, 46, 36))
+                local spinneret = tryPallet(Color3.fromRGB(66, 62, 58))
+                -- ПЛОТ: круглое брюшко, как у настоящего паука, — три плиты,
+                -- скрещённые в трёх плоскостях, читаются как шар.
+                local abdSide, abdFront, abdTop
+                if state.plotMode then
+                    abdSide = tryPallet(Color3.fromRGB(46, 32, 24))
+                    abdFront = tryPallet(Color3.fromRGB(46, 32, 24))
+                    abdTop = tryPallet(Color3.fromRGB(46, 32, 24))
+                end
+
+                local bodyW = chest.width
+                local bodyH = chest.height
+                local bodyD = chest.depth
+                -- Посадка тела — от реальной длины ног, как в оригинале:
+                -- стопы касаются земли, колени выгнуты дугой вверх.
+                local maxUpper, maxLower = 0, 0
+                for _, leg in ipairs(legs) do
+                    maxUpper = math.max(maxUpper, leg.upper.length)
+                    maxLower = math.max(maxLower, leg.lower.length)
+                end
+                local rideHeight = math.clamp(bodyH * 0.3 + maxLower * 0.92, 1.5, 18)
+                    * (state.plotMode and 1.05 or 1)
+
+                -- ШЕСТЬ ПОХОДОК: все — на ОРИГИНАЛЬНОЙ математике паука (шаг
+                -- cos, подъём max(0,sin), колено через IK), различаются темпом,
+                -- амплитудами и фазами ног. Classic — точная оригинальная
+                -- походка. Переключение дропдауном «Spider Animation»
+                -- применяется НА ЛЕТУ: паук не пересобирается.
+                local SPIDER_GAITS = {
+                    Classic = { rate = 7,    stride = 0.30, lift = 0.22, bob = 0.12, sway = 0,
+                        offsets = { math.pi, 0, 0, math.pi, math.pi, 0, 0, math.pi } },
+                    Trot    = { rate = 10.5, stride = 0.24, lift = 0.32, bob = 0.18, sway = 0,
+                        offsets = { math.pi, 0, 0, math.pi, math.pi, 0, 0, math.pi } },
+                    Gallop  = { rate = 8.5,  stride = 0.36, lift = 0.26, bob = 0.30, sway = 0,
+                        offsets = { 0, 0, math.pi, math.pi, 0, 0, math.pi, math.pi } },
+                    Creep   = { rate = 4.5,  stride = 0.18, lift = 0.10, bob = 0.04, sway = 0,
+                        offsets = { 0, math.pi * 0.25, math.pi * 0.5, math.pi * 0.75,
+                            math.pi, math.pi * 1.25, math.pi * 1.5, math.pi * 1.75 } },
+                    March   = { rate = 6,    stride = 0.26, lift = 0.52, bob = 0.08, sway = 0,
+                        offsets = { 0, math.pi, 0, math.pi, 0, math.pi, 0, math.pi } },
+                    Stalk   = { rate = 14,   stride = 0.12, lift = 0.07, bob = 0.03, sway = 0.10,
+                        offsets = { math.pi, 0, 0, math.pi, math.pi, 0, 0, math.pi } },
+                }
+                local gaitName = SPIDER_GAITS[state.animStyle] and state.animStyle or "Classic"
+                local gait = {
+                    name = gaitName, blend = 1,
+                    fromRate = SPIDER_GAITS[gaitName].rate, toRate = SPIDER_GAITS[gaitName].rate,
+                    fromStride = SPIDER_GAITS[gaitName].stride, toStride = SPIDER_GAITS[gaitName].stride,
+                    fromLift = SPIDER_GAITS[gaitName].lift, toLift = SPIDER_GAITS[gaitName].lift,
+                    fromBob = SPIDER_GAITS[gaitName].bob, toBob = SPIDER_GAITS[gaitName].bob,
+                    fromSway = SPIDER_GAITS[gaitName].sway, toSway = SPIDER_GAITS[gaitName].sway,
+                    fromOffsets = { table.unpack(SPIDER_GAITS[gaitName].offsets) },
+                    toOffsets = { table.unpack(SPIDER_GAITS[gaitName].offsets) },
+                }
+                local G = {
+                    rate = gait.toRate, stride = gait.toStride, lift = gait.toLift,
+                    bob = gait.toBob, sway = gait.toSway,
+                    offsets = { table.unpack(SPIDER_GAITS[gaitName].offsets) },
+                }
+                -- Плавный перебор походок: при смене текущее состояние
+                -- становится стартовым, фазы ног едут по кратчайшей дуге —
+                -- нет ни щелчка, ни пересборки.
+                local function gaitParams(dt)
+                    local targetName = SPIDER_GAITS[state.animStyle] and state.animStyle or "Classic"
+                    if targetName ~= gait.name then
+                        gait.fromRate, gait.fromStride, gait.fromLift = G.rate, G.stride, G.lift
+                        gait.fromBob, gait.fromSway = G.bob, G.sway
+                        for i = 1, #legs do gait.fromOffsets[i] = G.offsets[i] or 0 end
+                        for i = 1, #legs do gait.toOffsets[i] = SPIDER_GAITS[targetName].offsets[i] or 0 end
+                        gait.toRate = SPIDER_GAITS[targetName].rate
+                        gait.toStride = SPIDER_GAITS[targetName].stride
+                        gait.toLift = SPIDER_GAITS[targetName].lift
+                        gait.toBob = SPIDER_GAITS[targetName].bob
+                        gait.toSway = SPIDER_GAITS[targetName].sway
+                        gait.name = targetName
+                        gait.blend = 0
+                    end
+                    if dt > 0 then gait.blend = math.min(1, gait.blend + dt / 0.45) end
+                    local k = gait.blend * gait.blend * (3 - 2 * gait.blend)
+                    G.rate = gait.fromRate + (gait.toRate - gait.fromRate) * k
+                    G.stride = gait.fromStride + (gait.toStride - gait.fromStride) * k
+                    G.lift = gait.fromLift + (gait.toLift - gait.fromLift) * k
+                    G.bob = gait.fromBob + (gait.toBob - gait.fromBob) * k
+                    G.sway = gait.fromSway + (gait.toSway - gait.fromSway) * k
+                    for i = 1, #legs do
+                        local from = gait.fromOffsets[i] or 0
+                        local delta = (gait.toOffsets[i] - from + math.pi) % (2 * math.pi) - math.pi
+                        G.offsets[i] = from + delta * k
+                    end
+                    return G
+                end
+
+                local pitchSmooth, rollSmooth = 0, 0
+
+                local function pose(ctx, step)
+                    local look = seat.CFrame.LookVector
+                    -- «Вертикаль» тела: на земле — мировой вверх, на стене —
+                    -- нормаль поверхности (лазаем по стенам, как настоящий паук).
+                    local upDir = ctx.up or Vector3.new(0, 1, 0)
+                    if upDir.Magnitude < 0.001 then upDir = Vector3.new(0, 1, 0) else upDir = upDir.Unit end
+                    local flat = look - upDir * look:Dot(upDir)
+                    if flat.Magnitude < 0.001 then flat = ctx.direction - upDir * ctx.direction:Dot(upDir) end
+                    if flat.Magnitude < 0.001 then
+                        flat = upDir:Cross(Vector3.new(0, 0, 1))
+                        if flat.Magnitude < 0.001 then flat = upDir:Cross(Vector3.new(1, 0, 0)) end
+                    end
+                    flat = flat.Unit
+                    local rightDir = flat:Cross(upDir).Unit
+                    local G = gaitParams(step)
+                    local breathe = math.sin(ctx.clock * 1.4) * 0.06
+                    -- Оригинальное покачивание корпуса, амплитуда — от походки.
+                    local bob = math.sin(ctx.clock * 1.6) * 0.14 + math.sin(ctx.phase) * G.bob * ctx.walkBlend
+                    local centerPos = seat.Position + Vector3.new(0, seat.Size.Y * 0.5 - bodyH * 0.5 + bob * 0.4, 0)
+                    local flatFrame = CFrame.lookAt(centerPos, centerPos + flat, upDir)
+
+                    -- РЕЛЬЕФ ПОД КАЖДОЙ НОГОЙ: луч ВДОЛЬ -upDir из точки, где
+                    -- стопа была в прошлый кадр. Каждая нога тянется к СВОЕЙ
+                    -- земле — и на склоне, и на стене.
+                    local rayParams = ctx.rayParams
+                    local frontH, frontD, frontN = 0, 0, 0
+                    local rearH, rearD, rearN = 0, 0, 0
+                    local leftH, leftX, leftN = 0, 0, 0
+                    local rightH, rightX, rightN = 0, 0, 0
+                    for i, leg in ipairs(legs) do
+                        local sideSign = leg.side
+                        local out = Vector3.new(sideSign * math.sin(leg.angle), 0, -math.cos(leg.angle))
+                        leg.out = out
+                        local anchor = leg.lastFootWorld
+                            or flatFrame:PointToWorldSpace(Vector3.new(
+                                sideSign * bodyW * 0.42 * scale + out.X * leg.upper.length * 0.98 * scale, 0,
+                                -math.cos(leg.angle) * bodyD * 0.42 * scale + out.Z * leg.upper.length * 0.98 * scale))
+                        local groundPoint = nil
+                        if rayParams then
+                            local hit = workspace:Raycast(anchor + upDir * 26, -upDir * 100, rayParams)
+                            if hit then groundPoint = hit.Position end
+                            -- Промах по вертикали (кромка, воздух): пробуем
+                            -- наклонный луч в сторону корпуса — ловит склон
+                            -- под ногой, стопа не повисает в воздухе.
+                            if not hit then
+                                local toward = (centerPos - anchor).Unit
+                                local skew = (toward - upDir * toward:Dot(upDir))
+                                if skew.Magnitude > 0.1 then
+                                    skew = skew.Unit
+                                    local alt = workspace:Raycast(
+                                        anchor + upDir * 26 + skew * 2, (-upDir * 0.72 + skew * 0.7).Unit * 100, rayParams)
+                                    if alt then groundPoint = alt.Position end
+                                end
+                            end
+                        end
+                        if not groundPoint then
+                            -- Земли под ногой нет вообще (воздух): тянем стопу
+                            -- к уровню земли КОРПУСА, а не к воображаемой
+                            -- «земле» в rideHeight под прошлой позицией —
+                            -- иначе нога левитирует в воздухе.
+                            local bodyGroundY = ctx.groundY or (centerPos.Y - rideHeight)
+                            local relY = bodyGroundY - anchor:Dot(upDir) - centerPos:Dot(upDir)
+                            groundPoint = anchor - upDir * (rideHeight + relY)
+                        end
+                        local rel = groundPoint - centerPos
+                        local h = rel:Dot(upDir)
+                        local smoothed = leg.gH or h
+                        smoothed = smoothed + (h - smoothed) * math.min(1, step * 12)
+                        leg.gH = smoothed
+                        local dAlong = rel:Dot(flat)
+                        local dSide = rel:Dot(rightDir)
+                        if leg.pair <= 2 then
+                            frontH += smoothed; frontD += dAlong; frontN += 1
+                        else
+                            rearH += smoothed; rearD += dAlong; rearN += 1
+                        end
+                        if sideSign < 0 then
+                            leftH += smoothed; leftX += dSide; leftN += 1
+                        else
+                            rightH += smoothed; rightX += dSide; rightN += 1
+                        end
+                    end
+                    -- Корпус наклоняется ЗА рельефом: перед выше — нос вверх,
+                    -- один борт выше — крен к другому. На гору лезем по-настоящему.
+                    if frontN > 0 and rearN > 0 then
+                        local dz = math.abs(frontD / frontN - rearD / rearN)
+                        local targetPitch = math.clamp(
+                            math.atan2(frontH / frontN - rearH / rearN, math.max(dz, 1)), -0.55, 0.55)
+                        pitchSmooth += (targetPitch - pitchSmooth) * math.min(1, step * 4)
+                    end
+                    if leftN > 0 and rightN > 0 then
+                        local dx = math.abs(rightX / rightN - leftX / leftN)
+                        local targetRoll = math.clamp(
+                            math.atan2(rightH / rightN - leftH / leftN, math.max(dx, 1)), -0.5, 0.5)
+                        rollSmooth += (targetRoll - rollSmooth) * math.min(1, step * 4)
+                    end
+                    local sway = math.sin(ctx.phase * 0.5) * G.sway * ctx.walkBlend
+                    local center = flatFrame * CFrame.Angles(pitchSmooth, 0, rollSmooth + sway)
+                    local groundLocalY = (ctx.groundY or (centerPos.Y - rideHeight)) - centerPos.Y
+
+                    -- Грудь: горизонтальный панцирь, «дышит».
+                    setFlat(chest, center, CFrame.new(0, 0, 0) * CFrame.Angles(breathe * 0.2, 0, 0))
+                    -- Брюшко: широкий горб сзади, задранный вверх.
+                    if abdomen then
+                        local abdY = abdomen.height * 0.6 + 0.22
+                        local abdZ = (bodyD * 0.5 + abdomen.depth * 0.42) * scale
+                        local abdTilt = -0.42 - breathe * 0.05
+                        setFlat(abdomen, center, CFrame.new(0, abdY, abdZ) * CFrame.Angles(abdTilt, 0, 0))
+                        -- ПЛОТ: ещё две плиты в других плоскостях + крышка —
+                        -- вместе читается как КРУГЛОЕ брюшко живого паука.
+                        if abdSide then
+                            setFlat(abdSide, center, CFrame.new(0, abdY, abdZ)
+                                * CFrame.Angles(abdTilt, 0, 0) * CFrame.Angles(0, 0, math.pi / 2))
+                        end
+                        if abdFront then
+                            setFlat(abdFront, center, CFrame.new(0, abdY, abdZ)
+                                * CFrame.Angles(abdTilt, 0, 0) * CFrame.Angles(math.pi / 2, 0, 0))
+                        end
+                        if abdTop then
+                            setFlat(abdTop, center, CFrame.new(0, abdY + abdomen.depth * 0.42, abdZ)
+                                * CFrame.Angles(abdTilt * 0.5, 0, 0))
+                        end
+                    end
+                    -- Голова: спереди ниже груди, слегка кивает.
+                    if head then
+                        setFlat(head, center, CFrame.new(0, -bodyH * 0.35 - 0.2, -(bodyD * 0.5 + head.depth * 0.36) * scale)
+                            * CFrame.Angles(-0.18 + math.sin(ctx.clock * 1.1) * 0.03, 0, 0))
+                    end
+
+                    -- НОГИ: ОРИГИНАЛЬНАЯ математика походки (шаг cos, подъём
+                    -- max(0,sin), колено через IK дугой вверх) — плюс каждая
+                    -- стопа тянется к СВОЕЙ земле с поправкой на наклон
+                    -- корпуса (tiltShift): при крене ноги НЕ левитируют.
+                    for i, leg in ipairs(legs) do
+                        local out = leg.out or Vector3.new(leg.side, 0, 0)
+                        local hip = Vector3.new(
+                            leg.side * bodyW * 0.42 * scale, -bodyH * 0.3,
+                            -math.cos(leg.angle) * bodyD * 0.42 * scale)
+                        local gaitPhase = ctx.phase + (G.offsets[i] or 0)
+                        local stride = math.cos(gaitPhase) * leg.lower.length * G.stride * ctx.walkBlend
+                        local lift = math.max(0, math.sin(gaitPhase)) * leg.lower.length * G.lift * ctx.walkBlend
+                        local fx = hip.X + out.X * (leg.upper.length * 0.98 * scale)
+                        local fz = hip.Z + out.Z * (leg.upper.length * 0.98 * scale) + stride
+                        local flatFootY = hip.Y - leg.lower.length * 0.92 + lift
+                        -- Куда стопа должна попасть В МИРЕ: к своей земле,
+                        -- минус вертикальный сдвиг кадра в точке стопы.
+                        local tiltShift = ((center * CFrame.new(fx, 0, fz)).Position - center.Position):Dot(upDir)
+                        local groundFootH = (leg.gH or groundLocalY) + 0.25 + lift - tiltShift
+                        local diff = math.clamp(groundFootH - flatFootY,
+                            -leg.lower.length * 0.55, leg.lower.length * 0.6)
+                        local foot = Vector3.new(fx, flatFootY + diff, fz)
+                        local knee, actualFoot = kneePosition(hip, foot, leg.upper.length, leg.lower.length, out)
+                        setSeg(leg.upper, center, hip, knee)
+                        setSeg(leg.lower, center, knee, actualFoot)
+                        leg.lastKnee = knee
+                        leg.lastFootWorld = center:PointToWorldSpace(actualFoot)
+                    end
+
+                    -- Морда: глаза на голове (или на переднем крае груди,
+                    -- если головы не хватило по бюджету).
+                    local headY = head and (-bodyH * 0.35 - 0.2) or 0.15
+                    local faceZ = head
+                        and (-(bodyD * 0.5 + head.depth * 0.36) * scale - head.depth * 0.5)
+                        or (-bodyD * 0.5 * scale - 0.2)
+                    if eyeL then setPoint(eyeL, center, Vector3.new(-bodyW * 0.18 * scale, headY + 0.3, faceZ - eyeL.radius * 0.3), 0) end
+                    if eyeR then setPoint(eyeR, center, Vector3.new(bodyW * 0.18 * scale, headY + 0.3, faceZ - eyeR.radius * 0.3), 0) end
+                    if eyeFL then setPoint(eyeFL, center, Vector3.new(-bodyW * 0.40 * scale, headY + 0.14, faceZ - 0.3), 0) end
+                    if eyeFR then setPoint(eyeFR, center, Vector3.new(bodyW * 0.40 * scale, headY + 0.14, faceZ - 0.3), 0) end
+                    if eyeBL then setPoint(eyeBL, center, Vector3.new(-bodyW * 0.52 * scale, headY + 0.05, faceZ + 0.45), 0) end
+                    if eyeBR then setPoint(eyeBR, center, Vector3.new(bodyW * 0.52 * scale, headY + 0.05, faceZ + 0.45), 0) end
+
+                    -- Педипальпы: две короткие «руки» перед мордой, шевелятся.
+                    if palpL then
+                        local rootP = Vector3.new(-bodyW * 0.28 * scale, headY + 0.05, faceZ + 0.35)
+                        setSeg(palpL, center, rootP, rootP + Vector3.new(-0.6, 0.45 + math.sin(ctx.clock * 3.2) * 0.3, -1.5))
+                    end
+                    if palpR then
+                        local rootP = Vector3.new(bodyW * 0.28 * scale, headY + 0.05, faceZ + 0.35)
+                        setSeg(palpR, center, rootP, rootP + Vector3.new(0.6, 0.45 + math.sin(ctx.clock * 3.2 + 1) * 0.3, -1.5))
+                    end
+                    -- Хелицеры-клыки: торчат вниз перед мордой.
+                    if fangL then
+                        setSeg(fangL, center,
+                            Vector3.new(-bodyW * 0.12 * scale, headY - 0.15, faceZ + 0.15),
+                            Vector3.new(-bodyW * 0.16 * scale, headY - 1.05, faceZ - 0.1))
+                    end
+                    if fangR then
+                        setSeg(fangR, center,
+                            Vector3.new(bodyW * 0.12 * scale, headY - 0.15, faceZ + 0.15),
+                            Vector3.new(bodyW * 0.16 * scale, headY - 1.05, faceZ - 0.1))
+                    end
+                    -- Шипы на передних коленях, крутятся.
+                    if spikeFL and legs[1] and legs[1].lastKnee then
+                        setPoint(spikeFL, center, legs[1].lastKnee + Vector3.new(0, 0.42, 0), ctx.clock * 1.7)
+                    end
+                    if spikeFR and legs[2] and legs[2].lastKnee then
+                        setPoint(spikeFR, center, legs[2].lastKnee + Vector3.new(0, 0.42, 0), -ctx.clock * 1.7)
+                    end
+                    if spikeBL and legs[3] and legs[3].lastKnee then
+                        setPoint(spikeBL, center, legs[3].lastKnee + Vector3.new(0, 0.42, 0), -ctx.clock * 1.3)
+                    end
+                    if spikeBR and legs[4] and legs[4].lastKnee then
+                        setPoint(spikeBR, center, legs[4].lastKnee + Vector3.new(0, 0.42, 0), ctx.clock * 1.3)
+                    end
+                    -- Паутинные бородавки на заднице брюшка.
+                    if spinneret and abdomen then
+                        setPoint(spinneret, center,
+                            Vector3.new(0, 0.2, (bodyD * 0.5 + abdomen.depth * 0.95) * scale + 0.35), ctx.clock * 0.6)
+                    end
+                end
+
+                local extras = "big coconut eyes"
+                if head and abdomen then extras = "shell, humped abdomen and head" end
+                if palpL or fangL then extras = extras .. ", pedipalps and fangs" end
+                if spikeFL then extras = extras .. ", knee spikes" end
+                return {
+                    pieces = pieces, pose = pose,
+                    speed = 18, turnRate = 2.2, stepRate = 7,
+                    stepRateFn = function() return gaitParams(0).rate end,
+                    canFly = false, flySpeed = 0, hoverHeight = 0, canClimb = true,
+                    rideHeight = rideHeight,
+                    hint = "Real toy spider: eight jointed legs standing in a circle around the body"
+                        .. ", knees arched high above it, " .. extras
+                        .. ". Feet follow the terrain, the body leans into slopes"
+                        .. " and the spider CLIMBS steep walls and mountains like a real spider — just walk into them."
+                        .. " Six walk cycles (Classic, Trot, Gallop, Creep, March, Stalk) switch on the fly"
+                        .. " in the Spider Animation dropdown — no rebuild. W/S to walk, A/D to turn.",
+                }
+            end
+
+            -- ==================================================================
+            -- CAR: настоящий автомобиль из игрушек. ВСЕ размеры снимаются с
+            -- самого трактора (замер bbox) и с колёс (D = диаметр), поэтому
+            -- кузов всегда сидит «по размеру» шасси: капот над носом,
+            -- наклонное лобовое стекло от капота к крыше, крыша над
+            -- сиденьем, двери по бортам кабины, палуба багажника сзади,
+            -- бамперы в носу и корме. Четыре колеса стоят ровно на земле в
+            -- углах кузова, крутятся от газа, передние рулят. На плоту
+            -- добавляются крылья над колёсами, пороги, заднее стекло,
+            -- спойлер, хром-колпаки, зеркала, бумбокс и второй выхлоп.
+            -- ==================================================================
+            local function buildCar(gen, seat, tractor)
+                local pieces = {}
+                local slotsBlocked = false
+                local paintC  = Color3.fromRGB(202, 34, 30)
+                local darkC   = Color3.fromRGB(20, 20, 22)
+                local glassC  = Color3.fromRGB(150, 210, 235)
+                local chromeC = Color3.fromRGB(208, 212, 220)
+
+                local function tryPallet(color)
+                    if slotsBlocked then return nil end
+                    local handle = spawnRigged(PALLET_NAME, gen, color)
+                    if not handle then slotsBlocked = true; return nil end
+                    measurePallet(handle)
+                    pieces[#pieces + 1] = handle
+                    return handle
+                end
+
+                local function tryFree(name, color)
+                    if slotsBlocked then return nil end
+                    local handle = spawnRigged(name, gen, color)
+                    if not handle then slotsBlocked = true; return nil end
+                    measureFree(handle)
+                    pieces[#pieces + 1] = handle
+                    return handle
+                end
+
+                -- Лестницы — для бамперов плот-комплекта.
+                local function tryLadder(color)
+                    if slotsBlocked then return nil end
+                    local handle = spawnRigged(STAIR_NAME, gen, color)
+                    if not handle then slotsBlocked = true; return nil end
+                    measureLadder(handle)
+                    pieces[#pieces + 1] = handle
+                    return handle
+                end
+
+                -- Замер ОДНОЙ плиты задаёт пропорции всей машины: все поддоны
+                -- одинаковые, поэтому каждый пролёт кузова = ровно одна плита
+                -- и все кромки сходятся встык — никаких «плавающих» щитов.
+                local probe = tryPallet(paintC)
+                if not probe then return nil, "Toy slots ran out before the car body could spawn." end
+                local pw, pd, ph = probe.width, probe.depth, probe.height
+                -- длинная сторона плиты — вдоль машины (Z), короткая — поперёк
+                local spin = CFrame.Angles(0, pw > pd and math.pi / 2 or 0, 0)
+                local shortSide, longSide = math.min(pw, pd), math.max(pw, pd)
+                local carW = shortSide           -- ширина кузова
+                local secLen = longSide          -- длина каждой секции
+                local wallH = shortSide          -- высота борта (плита на ребро)
+                local wheelR = shortSide * 0.5   -- радиус колеса (плита на ребро)
+                local spinRate = math.clamp(30 / math.max(wheelR, 0.8), 6, 40)
+
+                -- 1) КОЛЁСА: четыре чёрные плиты на ребро.
+                local wheels = {}
+                local function addWheel(xSign, z, steer)
+                    local handle = tryPallet(darkC)
+                    if not handle then return nil end
+                    handle.wheelSide = xSign
+                    handle.wheelZ = z
+                    handle.wheelSteer = steer
+                    wheels[#wheels + 1] = handle
+                    return handle
+                end
+                addWheel(-1, -secLen, true)
+                addWheel(1, -secLen, true)
+                addWheel(-1, secLen, false)
+                addWheel(1, secLen, false)
+                if #wheels < 4 then
+                    return nil, "Toy slots ran out before all four wheels could spawn."
+                end
+
+                -- 2) КУЗОВ-РОДСТЕР: три секции по длине плиты — капот, кокпит,
+                --    багажник. Кокпит ровно на сиденье, капот и багажник закрыты
+                --    бортами и крышками, между ними — открытый кокпит со стеклом.
+                local floorM = probe
+                local floorF = tryPallet(paintC)
+                local floorR = tryPallet(paintC)
+                local hoodWallL = tryPallet(paintC)
+                local hoodWallR = tryPallet(paintC)
+                local hoodDeck = tryPallet(paintC)
+                local trunkWallL = tryPallet(paintC)
+                local trunkWallR = tryPallet(paintC)
+                local trunkDeck = tryPallet(paintC)
+                local windshield = tryPallet(glassC)
+                if not (floorF and floorR and hoodWallL and hoodWallR and hoodDeck
+                    and trunkWallL and trunkWallR and trunkDeck and windshield) then
+                    return nil, "Toy slots ran out before the car body could spawn."
+                end
+
+                -- 3) СВЕТ: круглые банки — фары вперёд, хром — выхлоп назад.
+                local headL = tryFree(CAN_NAME, Color3.fromRGB(255, 246, 200))
+                local headR = tryFree(CAN_NAME, Color3.fromRGB(255, 246, 200))
+                local exhaust = tryFree(CAN_NAME, chromeC)
+
+                -- 4) ПЛОТ-КОМПЛЕКТ: стопы, бамперы-лестницы, колпаки, зеркала,
+                --    спойлер, бумбокс, второй выхлоп.
+                local tailL, tailR, hubFL, hubFR, hubRL, hubRR
+                local mirrorL, mirrorR, spoilerLegL, spoilerLegR
+                local spoilerWing, bumperF, bumperR, boombox, exhaust2
+                if state.plotMode then
+                    spoilerWing = tryPallet(darkC)
+                    tailL = tryFree(CAN_NAME, Color3.fromRGB(255, 58, 48))
+                    tailR = tryFree(CAN_NAME, Color3.fromRGB(255, 58, 48))
+                    hubFL = tryFree(CAN_NAME, chromeC)
+                    hubFR = tryFree(CAN_NAME, chromeC)
+                    hubRL = tryFree(CAN_NAME, chromeC)
+                    hubRR = tryFree(CAN_NAME, chromeC)
+                    mirrorL = tryFree(CAN_NAME, chromeC)
+                    mirrorR = tryFree(CAN_NAME, chromeC)
+                    spoilerLegL = tryFree(CAN_NAME, chromeC)
+                    spoilerLegR = tryFree(CAN_NAME, chromeC)
+                    bumperF = tryLadder(darkC)
+                    bumperR = tryLadder(darkC)
+                    boombox = tryFree(BOOMBOX_NAME, Color3.fromRGB(30, 30, 36))
+                    exhaust2 = tryFree(CAN_NAME, chromeC)
+                end
+
+                -- Пропорции: капот и багажник по секции, кокпит между ними.
+                local bodyLift = seat.Size.Y * 0.5 - 1.35
+                local rideHeight = math.clamp(wheelR * 1.02 + ph + 1, 1.5, 16)
+                local wallX = carW * 0.5 + ph * 0.5             -- борт сразу за кромкой пола
+                local wheelX = carW * 0.5 + ph + ph * 0.5 + 0.04 -- колесо вплотную к борту
+                -- лобовое стекло: крутое, как у гоночного родстера
+                local riseW = longSide * 0.82
+                local rakeRun = math.sqrt(math.max(0.1, longSide * longSide - riseW * riseW))
+                local rakeA = math.asin(math.clamp(riseW / longSide, 0.1, 0.95))
+
+                local wheelSpin, steerSmooth, pitchSmooth = 0, 0, 0
+
+                local function pose(ctx, step)
+                    -- Колёса крутятся от газа вокруг СВОЕЙ оси (раньше крутились
+                    -- вокруг вертикали, как монетка), передние рулят, корпус
+                    -- кренится в поворот и приседает от разгона.
+                    wheelSpin += (ctx.throttle or 0) * spinRate * step
+                    steerSmooth += ((ctx.steer or 0) - steerSmooth) * math.min(1, step * 7)
+                    pitchSmooth += ((ctx.throttle or 0) * 0.02 - pitchSmooth) * math.min(1, step * 5)
+                    local look = seat.CFrame.LookVector
+                    local flat = Vector3.new(look.X, 0, look.Z)
+                    if flat.Magnitude < 0.001 then flat = ctx.direction else flat = flat.Unit end
+                    local centerPos = seat.Position + Vector3.new(0, bodyLift, 0)
+                    -- Колёса ставим в БЕЗКРЕНОВОЙ системе — они всегда вертикальны.
+                    local upright = CFrame.lookAt(centerPos, centerPos + flat)
+                    local center = upright * CFrame.Angles(pitchSmooth, 0, (ctx.steer or 0) * 0.03)
+                    -- Высоты кузова — от земли и радиуса колеса.
+                    local gY = (ctx.groundY or (centerPos.Y - rideHeight)) - centerPos.Y
+                    local floorBot = gY + wheelR * 1.02       -- низ пола (у осей колёс)
+                    local floorTop = floorBot + ph            -- верх пола
+                    local deckTop = floorTop + wallH + ph     -- верх капота/багажника
+                    local hoodFront = -secLen * 1.5
+                    local trunkRear = secLen * 1.5
+
+                    -- КОЛЁСА: плита на ребро. Вращение — СНАЧАЛА вокруг тонкой
+                    -- оси (Angles(0, spin, 0)), и только потом плита кладётся на
+                    -- ребро — поэтому колесо крутится колесом, а не кувыркается.
+                    for _, wheel in ipairs(wheels) do
+                        local yaw = wheel.wheelSteer and (-steerSmooth * 0.45) or 0
+                        setFlat(wheel, upright, CFrame.new(wheelX * wheel.wheelSide, gY + wheelR, wheel.wheelZ)
+                            * spin
+                            * CFrame.Angles(0, yaw, 0)
+                            * CFrame.Angles(0, wheelSpin, 0)
+                            * CFrame.Angles(0, 0, math.pi / 2))
+                    end
+
+                    -- ПОЛ: три плиты встык — капот, кокпит, багажник.
+                    setFlat(floorF, center, CFrame.new(0, floorBot + ph * 0.5, -secLen) * spin)
+                    setFlat(floorM, center, CFrame.new(0, floorBot + ph * 0.5, 0) * spin)
+                    setFlat(floorR, center, CFrame.new(0, floorBot + ph * 0.5, secLen) * spin)
+                    -- БОРТА КАПОТА: плиты на ребро по бортам, низ вровень с полом.
+                    setFlat(hoodWallL, center, CFrame.new(-wallX, floorBot + wallH * 0.5, -secLen)
+                        * spin * CFrame.Angles(0, 0, math.pi / 2))
+                    setFlat(hoodWallR, center, CFrame.new(wallX, floorBot + wallH * 0.5, -secLen)
+                        * spin * CFrame.Angles(0, 0, math.pi / 2))
+                    setFlat(trunkWallL, center, CFrame.new(-wallX, floorBot + wallH * 0.5, secLen)
+                        * spin * CFrame.Angles(0, 0, math.pi / 2))
+                    setFlat(trunkWallR, center, CFrame.new(wallX, floorBot + wallH * 0.5, secLen)
+                        * spin * CFrame.Angles(0, 0, math.pi / 2))
+                    -- КРЫШКИ КАПОТА И БАГАЖНИКА: сверху бортов, встык.
+                    setFlat(hoodDeck, center, CFrame.new(0, floorTop + wallH + ph * 0.5, -secLen) * spin)
+                    setFlat(trunkDeck, center, CFrame.new(0, floorTop + wallH + ph * 0.5, secLen) * spin)
+                    -- ЛОБОВОЕ СТЕКЛО: от кромки капота круто назад-вверх.
+                    setFlat(windshield, center, CFrame.new(0, deckTop + riseW * 0.5, -secLen * 0.5 + rakeRun * 0.5)
+                        * spin * CFrame.Angles(-rakeA, 0, 0))
+
+                    -- ФАРЫ И ВЫХЛОП.
+                    if headL then setPoint(headL, center, Vector3.new(-carW * 0.28, floorBot + wallH * 0.55, hoodFront - 0.25), 0) end
+                    if headR then setPoint(headR, center, Vector3.new(carW * 0.28, floorBot + wallH * 0.55, hoodFront - 0.25), 0) end
+                    if exhaust then setPoint(exhaust, center, Vector3.new(carW * 0.34, floorBot + 0.5, trunkRear + 0.45), 0) end
+                    if exhaust2 then setPoint(exhaust2, center, Vector3.new(-carW * 0.34, floorBot + 0.5, trunkRear + 0.45), 0) end
+
+                    -- ПЛОТ-КОМПЛЕКТ.
+                    if tailL then setPoint(tailL, center, Vector3.new(-carW * 0.28, floorBot + wallH * 0.55, trunkRear + 0.2), 0) end
+                    if tailR then setPoint(tailR, center, Vector3.new(carW * 0.28, floorBot + wallH * 0.55, trunkRear + 0.2), 0) end
+                    local function hubcap(hub, wheel)
+                        if not (hub and wheel) then return end
+                        setPoint(hub, upright, Vector3.new(
+                            (wheelX + ph * 0.5 + hub.radius * 0.7) * wheel.wheelSide,
+                            gY + wheelR, wheel.wheelZ), 0)
+                    end
+                    hubcap(hubFL, wheels[1]); hubcap(hubFR, wheels[2])
+                    hubcap(hubRL, wheels[3]); hubcap(hubRR, wheels[4])
+                    -- Бамперы-лестницы: перекладина через нос и корму.
+                    if bumperF then
+                        setSeg(bumperF, center,
+                            Vector3.new(-(carW * 0.5 + 0.9), floorBot + wallH * 0.35, hoodFront - 0.4),
+                            Vector3.new(carW * 0.5 + 0.9, floorBot + wallH * 0.35, hoodFront - 0.4))
+                    end
+                    if bumperR then
+                        setSeg(bumperR, center,
+                            Vector3.new(-(carW * 0.5 + 0.9), floorBot + wallH * 0.35, trunkRear + 0.4),
+                            Vector3.new(carW * 0.5 + 0.9, floorBot + wallH * 0.35, trunkRear + 0.4))
+                    end
+                    -- Зеркала на стойках стекла.
+                    if mirrorL then setPoint(mirrorL, center, Vector3.new(-(carW * 0.5 + 0.5), deckTop + 0.3, -secLen * 0.5 + 0.5), 0) end
+                    if mirrorR then setPoint(mirrorR, center, Vector3.new(carW * 0.5 + 0.5, deckTop + 0.3, -secLen * 0.5 + 0.5), 0) end
+                    -- Спойлер на корме.
+                    if spoilerWing then
+                        setFlat(spoilerWing, center, CFrame.new(0, deckTop + 0.9, trunkRear - 0.8)
+                            * spin * CFrame.Angles(-0.12, 0, 0))
+                    end
+                    if spoilerLegL then setPoint(spoilerLegL, center, Vector3.new(-carW * 0.28, deckTop + 0.45, trunkRear - 0.8), 0) end
+                    if spoilerLegR then setPoint(spoilerLegR, center, Vector3.new(carW * 0.28, deckTop + 0.45, trunkRear - 0.8), 0) end
+                    if boombox then
+                        setPoint(boombox, center, Vector3.new(0, deckTop + boombox.radius * 0.9, secLen * 0.55), 0)
+                    end
+                end
+
+                local extras = ""
+                if bumperF then extras = " Plot kit: chrome hubcaps, ladder bumpers, mirrors, a spoiler, twin exhausts and a trunk boombox." end
+                return {
+                    pieces = pieces, pose = pose,
+                    speed = 30, turnRate = 2.4, stepRate = 0,
+                    canFly = false, flySpeed = 0, hoverHeight = 0,
+                    rideHeight = rideHeight,
+                    hint = "Toy roadster sized by its own parts: three plank sections — hood,"
+                        .. " open cockpit right on your seat, trunk — with slab sides, a raked windshield,"
+                        .. " four wheels that roll the right way and steer, round can headlights and a chrome exhaust."
+                        .. extras .. " W/S gas, A/D steer.",
+                }
+            end
+
+            local BUILDERS = {
+                Spider = buildSpider,
+                Car = buildCar,
+            }
+
+            -- После сборки: ОДНА проверка на каждую игрушку — наша она или нет.
+            -- Наши не трогаем совсем. Не нашу: если достаём — грабим на месте;
+            -- если далеко и не достаём — телепортируемся ВПЛОТНУЮ к ней и грабим.
+            local function ensureOwnership(gen, spec, drivePart)
+                local remote = grabRemote()
+                local character = LP.Character
+                local root = character and character:FindFirstChild("HumanoidRootPart")
+                if not (remote and root and root.Parent) then return end
+                local parts = { drivePart }
+                for _, item in ipairs(spec.pieces) do
+                    if item.part and item.part.Parent then parts[#parts + 1] = item.part end
+                end
+                -- БЫСТРЫЙ ПРОХОД: грабим ВСЕ не наши детали одним залпом,
+                -- без очереди по 2+ секунды на каждую — сборка встаёт на
+                -- место за секунду-полторы, а не за десять.
+                local burst = os.clock()
+                while active(gen) and os.clock() - burst < 1.2 do
+                    local missing = 0
+                    for _, part in ipairs(parts) do
+                        if part.Parent and not isOurPart(part) then
+                            missing += 1
+                            fireGrab(remote, part)
+                        end
+                    end
+                    if missing == 0 then break end
+                    task.wait(0.2)
+                end
+                -- Кого так и не взяли — телепортом ВПЛОТНУЮ (уже только к ним).
+                for _, part in ipairs(parts) do
+                    if active(gen) and part.Parent and not isOurPart(part) then
+                        local distance = (part.Position - root.Position).Magnitude
+                        if distance > 8 then
+                            pcall(function()
+                                root.CFrame = CFrame.lookAt(part.Position + Vector3.new(0, 0, 4), part.Position)
+                            end)
+                            task.wait(0.1)
+                            local near = os.clock()
+                            while active(gen) and part.Parent and not isOurPart(part) and os.clock() - near < 1.0 do
+                                fireGrab(remote, part)
+                                task.wait(0.15)
+                            end
+                        end
+                    end
+                end
+                -- Возвращаем игрока к трактору перед посадкой.
+                pcall(function()
+                    if state.seat and state.seat.Parent and root.Parent then
+                        root.CFrame = state.seat.CFrame * CFrame.new(0, 2.5, 0)
+                    end
+                end)
+            end
+
+            local function startPet(kind, gen)
+                state.kind = kind
                 local character = LP.Character
                 local root = character and character:FindFirstChild("HumanoidRootPart")
                 local hum = character and character:FindFirstChildOfClass("Humanoid")
                 if not (root and hum and hum.Health > 0) then stopWith(gen, "Character is not ready."); return end
-                -- Сначала трактор и посадка, затем остальные детали.
-                notify("Spider", "Spawning the tractor; trying to take the seat right away.")
-                local tractor, tractorPart = spawnToy("TractorGreen", root.CFrame * CFrame.new(0, 2, -5), gen)
+                -- Плот: игрок на своём участке. Тогда лимит игрушек 100 (а не 18),
+                -- модель строится крупнее и красивее, а детали сервер кладёт в
+                -- PlotItems[плот] — spawnToy ищет их и там, и в уличной папке.
+                local okPlot, onPlot = pcall(isOnPlot)
+                state.plotMode = okPlot and onPlot or false
+                if state.plotMode then
+                    notify(kind, "Own plot detected: toy budget " .. PLOT_TOY_CAP .. " — building the big model.")
+                end
+                notify(kind, "Spawning the " .. kind:lower()
+                    .. "; parts spawn right in front of you, get grabbed instantly and park above your head.")
+                -- Трактор-шасси ставим на землю прямо у ног — в 2 стадах.
+                local spawnCF = root.CFrame * CFrame.new(0, 2, -2)
+                pcall(function()
+                    local groundParams = RaycastParams.new()
+                    groundParams.FilterType = Enum.RaycastFilterType.Exclude
+                    groundParams.FilterDescendantsInstances = { character }
+                    local hit = workspace:Raycast(root.Position + Vector3.new(0, 2, 0), Vector3.new(0, -14, 0), groundParams)
+                    if hit and hit.Material ~= Enum.Material.Water then
+                        local look = root.CFrame.LookVector
+                        local flat = Vector3.new(look.X, 0, look.Z)
+                        if flat.Magnitude < 0.001 then flat = Vector3.new(0, 0, -1) else flat = flat.Unit end
+                        local ahead = workspace:Raycast(hit.Position + flat * 2 + Vector3.new(0, 3, 0), Vector3.new(0, -7, 0), groundParams)
+                        local spot = (ahead and ahead.Material ~= Enum.Material.Water) and ahead.Position or hit.Position
+                        local base = spot + Vector3.new(0, 2.5, 0)
+                        spawnCF = CFrame.lookAt(base, base + flat)
+                    end
+                end)
+                local tractor, tractorPart = spawnToy(TRACTOR_NAME, spawnCF, gen)
                 if not tractor then stopWith(gen, tostring(tractorPart)); return end
                 local seat
                 local start = os.clock()
@@ -45940,10 +47207,10 @@ Escape Timer: %*]]
                 local ok, err = pcall(function()
                     attachment = Instance.new("Attachment")
                     state.attachments[#state.attachments + 1] = attachment
-                    attachment.Name = "KAOSSpider2DriveAttachment"; attachment.Parent = seat
+                    attachment.Name = "KAOSPet3DriveAttachment"; attachment.Parent = seat
                     position = Instance.new("AlignPosition")
                     state.attachments[#state.attachments + 1] = position
-                    position.Name = "KAOSSpider2DrivePosition"
+                    position.Name = "KAOSPet3DrivePosition"
                     position.Mode = Enum.PositionAlignmentMode.OneAttachment
                     position.Attachment0 = attachment
                     position.MaxForce = 10000000
@@ -45954,7 +47221,7 @@ Escape Timer: %*]]
                     position.Parent = seat
                     orientation = Instance.new("AlignOrientation")
                     state.attachments[#state.attachments + 1] = orientation
-                    orientation.Name = "KAOSSpider2DriveOrientation"
+                    orientation.Name = "KAOSPet3DriveOrientation"
                     orientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
                     orientation.Attachment0 = attachment
                     orientation.MaxTorque = 10000000
@@ -45962,9 +47229,33 @@ Escape Timer: %*]]
                     orientation.CFrame = seat.CFrame.Rotation
                     orientation.Parent = seat
                 end)
-                if not ok then stopWith(gen, "Failed to set up tractor controls: " .. tostring(err)); return end
+                if not ok then stopWith(gen, "Failed to set up controls: " .. tostring(err)); return end
                 state.seat = seat; state.hum = hum
-                watchForPlayerTouch(tractor, drivePart, gen)
+
+                -- Трактор красим под кузов питомца.
+                if kind == "Spider" then
+                    paintColor(tractor, Color3.fromRGB(34, 27, 22))
+                else
+                    paintColor(tractor, Color3.fromRGB(202, 34, 30))
+                end
+
+                -- Все детали питомца: перед игроком, граб сразу, слот над головой.
+                local spec, buildError = BUILDERS[kind](gen, seat, tractor)
+                if not spec then stopWith(gen, tostring(buildError)); return end
+                if not state.plotMode and #state.toys >= TOY_CAP then
+                    notify(kind, "Toy budget of " .. TOY_CAP .. " used; extra details skipped. On your plot the same pet builds with up to " .. PLOT_TOY_CAP .. " toys.")
+                end
+
+                -- ОДНА проверка владельца на каждую игрушку — до посадки,
+                -- чтобы телепорт за далёкой игрушкой ничего не тащил за собой.
+                ensureOwnership(gen, spec, drivePart)
+
+                -- ПОСТОЯННАЯ проверка овнера: пока питомец включён, монитор
+                -- каждые 0.2с смотрит, чьи детали. Украденную деталь он
+                -- возвращает сам: телепорт → граб 1 раз → игрок на месте.
+                startOwnerMonitor(gen, drivePart, spec)
+
+                -- Посадка в трактор — уже ПОСЛЕ сбора и граба.
                 start = os.clock()
                 while active(gen) and seat.Parent and hum.SeatPart ~= seat and os.clock() - start < 4 do
                     pcall(function() root.CFrame = seat.CFrame * CFrame.new(0, 2, 0); seat:Sit(hum) end)
@@ -45972,145 +47263,39 @@ Escape Timer: %*]]
                 end
                 if hum.SeatPart ~= seat then stopWith(gen, "Server did not seat you in the tractor."); return end
 
-                -- Десять реальных игрушек: трактор — сиденье/опора, поддон и 8 лестниц идут за ним.
-                local specs = {
-                    { name = "PalletLightBrown", kind = "body",  offset = CFrame.new() },
-                    { name = STAIR_NAME, kind = "upper", side = "leftfront",  offset = CFrame.new(-4, 0, -4) },
-                    { name = STAIR_NAME, kind = "lower", side = "leftfront",  offset = CFrame.new(-6, 0, -4) },
-                    { name = STAIR_NAME, kind = "upper", side = "rightfront", offset = CFrame.new( 4, 0, -4) },
-                    { name = STAIR_NAME, kind = "lower", side = "rightfront", offset = CFrame.new( 6, 0, -4) },
-                    { name = STAIR_NAME, kind = "upper", side = "leftback",   offset = CFrame.new(-4, 0,  4) },
-                    { name = STAIR_NAME, kind = "lower", side = "leftback",   offset = CFrame.new(-6, 0,  4) },
-                    { name = STAIR_NAME, kind = "upper", side = "rightback",  offset = CFrame.new( 4, 0,  4) },
-                    { name = STAIR_NAME, kind = "lower", side = "rightback",  offset = CFrame.new( 6, 0,  4) },
-                }
-                local pieces = {}
-                for _, spec in ipairs(specs) do
-                    if not active(gen) then return end
-                    local toy, part = spawnToy(spec.name, seat.CFrame * spec.offset, gen)
-                    if not toy then stopWith(gen, tostring(part)); return end
-                    if not claim(part, gen) then stopWith(gen, "Could not get ownership: " .. spec.name .. "."); return end
-                    local made, a, p, o = pcall(function()
-                        local att = Instance.new("Attachment")
-                        state.attachments[#state.attachments + 1] = att
-                        att.Name = "KAOSSpider2Attachment"; att.Parent = part
-                        local ap = Instance.new("AlignPosition")
-                        state.attachments[#state.attachments + 1] = ap
-                        ap.Name = "KAOSSpider2Position"
-                        ap.Mode = Enum.PositionAlignmentMode.OneAttachment
-                        ap.Attachment0 = att
-                        ap.MaxForce = 4000000
-                        ap.MaxVelocity = 120
-                        ap.Responsiveness = 70
-                        ap.ApplyAtCenterOfMass = true
-                        ap.Position = (seat.CFrame * spec.offset).Position
-                        ap.Parent = part
-                        local ao = Instance.new("AlignOrientation")
-                        state.attachments[#state.attachments + 1] = ao
-                        ao.Name = "KAOSSpider2Orientation"
-                        ao.Mode = Enum.OrientationAlignmentMode.OneAttachment
-                        ao.Attachment0 = att
-                        ao.MaxTorque = 4000000
-                        ao.Responsiveness = 70
-                        ao.CFrame = part.CFrame.Rotation
-                        ao.Parent = part
-                        return att, ap, ao
-                    end)
-                    if not made then stopWith(gen, "Failed to create toy constraints: " .. tostring(a)); return end
-                    pcall(function()
-                        local all = toy:GetDescendants()
-                        if toy:IsA("BasePart") then all[#all + 1] = toy end
-                        for _, piece in ipairs(all) do
-                            if piece:IsA("BasePart") then
-                                state.collisions[piece] = piece.CanCollide
-                                piece.CanCollide = false
-                                state.colors[piece] = piece.Color
-                                piece.Color = spec.kind == "body" and Color3.fromRGB(60, 210, 35) or Color3.fromRGB(222, 166, 110)
-                            end
-                        end
-                    end)
-                    local bounds, size = measureToy(toy, part)
-                    pieces[#pieces + 1] = {
-                        toy = toy, part = part, position = p, orientation = o,
-                        kind = spec.kind, side = spec.side, bounds = bounds, size = size,
-                    }
-                    watchForPlayerTouch(toy, part, gen)
-                end
+                -- Луч в землю не должен попадать в собственную сборку.
+                local rayParams = RaycastParams.new()
+                rayParams.FilterType = Enum.RaycastFilterType.Exclude
+                local exclude = { character, tractor }
+                for _, item in ipairs(spec.pieces) do exclude[#exclude + 1] = item.toy end
+                rayParams.FilterDescendantsInstances = exclude
 
-                local bodyTip, bodyHeight, bodyWidth, bodyDepth = flatPallet(pieces[1].size)
-                bodyHeight = math.clamp(bodyHeight, 0.2, 40)
-                bodyWidth = math.clamp(bodyWidth, 0.5, 40)
-                bodyDepth = math.clamp(bodyDepth, 0.5, 40)
-                local maxLegHeight = 0
-                local legGroups = {}
-                local sides = { "leftfront", "rightfront", "leftback", "rightback" }
-                for _, item in ipairs(pieces) do
-                    if item.kind ~= "body" then
-                        local tip, height, _, thickness = uprightStair(item.size)
-                        item.tip = tip
-                        item.height = math.clamp(height, 0.2, 40)
-                        item.thickness = math.clamp(thickness, 0.1, 20)
-                        local group = legGroups[item.side] or {}
-                        legGroups[item.side] = group
-                        group[item.kind] = item
-                        if item.kind == "lower" then maxLegHeight = math.max(maxLegHeight, item.height) end
-                    end
-                end
-                for _, side in ipairs(sides) do
-                    local group = legGroups[side]
-                    if not group or not group.upper or not group.lower then stopWith(gen, "A spider leg is incomplete."); return end
-                end
-
-                -- Кадр, у которого локальная Y смотрит вдоль звена; переводим его
-                -- в собственные оси bbox каждой модели через её измеренный tip/bounds.
-                local function segmentFrame(startPos, endPos)
-                    local delta = endPos - startPos
-                    local up = delta.Magnitude > 0.001 and delta.Unit or Vector3.new(0, 1, 0)
-                    local ref = Vector3.new(0, 0, 1)
-                    if math.abs(up:Dot(ref)) > 0.95 then ref = Vector3.new(1, 0, 0) end
-                    local right = up:Cross(ref).Unit
-                    local back = right:Cross(up).Unit
-                    return CFrame.fromMatrix((startPos + endPos) * 0.5, right, up, back)
-                end
-
-                local function kneePosition(hip, foot, lengthUpper, lengthLower, outward)
-                    local delta = foot - hip
-                    local rawDistance = delta.Magnitude
-                    local axis = rawDistance > 0.001 and delta.Unit or outward
-                    -- Зажимаем стопу в физически достижимый интервал двух жёстких звеньев.
-                    local minimum = math.abs(lengthUpper - lengthLower) + 0.001
-                    local maximum = math.max(minimum, lengthUpper + lengthLower - 0.001)
-                    local distance = math.clamp(rawDistance, minimum, maximum)
-                    local actualFoot = hip + axis * distance
-                    local along = (lengthUpper * lengthUpper - lengthLower * lengthLower + distance * distance) / (2 * distance)
-                    local rise = math.sqrt(math.max(0, lengthUpper * lengthUpper - along * along))
-                    local perpendicular = outward - axis * outward:Dot(axis)
-                    if perpendicular.Magnitude < 0.001 then
-                        local up = Vector3.new(0, 1, 0)
-                        perpendicular = up - axis * up:Dot(axis)
-                    end
-                    perpendicular = perpendicular.Unit
-                    if perpendicular.Y < 0 then perpendicular = -perpendicular end
-                    return hip + axis * along + perpendicular * rise, actualFoot
-                end
-
-                -- Актуатор поднимает настоящий трактор, а не HipHeight персонажа.
-                local desired = seat.Position + Vector3.new(0, math.clamp(maxLegHeight + 1, 1, 20), 0)
-                local direction = seat.CFrame.LookVector
-                direction = Vector3.new(direction.X, 0, direction.Z)
+                local desired = Vector3.new(seat.Position.X, seat.Position.Y + spec.rideHeight, seat.Position.Z)
+                local look = seat.CFrame.LookVector
+                local direction = Vector3.new(look.X, 0, look.Z)
                 if direction.Magnitude < 0.001 then direction = Vector3.new(0, 0, -1) else direction = direction.Unit end
-                local phase = 0
-                local walkBlend = 0
-                local accumulator = 0
-                local ownerTime = 0
-                local warned = false
+                local lastGroundY = seat.Position.Y - spec.rideHeight
+                local accumulator, ownerTime = 0, 0
+                local ctx = {
+                    phase = 0, wingPhase = 0, clock = 0,
+                    walkBlend = 0, flyBlend = 0,
+                    throttle = 0, steer = 0,
+                    moving = false, airborne = false, direction = direction,
+                    groundY = seat.Position.Y - spec.rideHeight,
+                    rayParams = rayParams,
+                }
+
                 state.conn = RunService.Heartbeat:Connect(function(dt)
                     if not active(gen) then return end
                     local success, message = pcall(function()
                         if LP.Character ~= character or not seat.Parent or hum.Health <= 0 then
                             error("Character or tractor changed.")
                         end
-                        if hum.SeatPart ~= seat then error("You left the tractor seat.") end
+                        -- Слез с трактора? Ничего не пропадает: сборка «паркуется»
+                        -- и держит форму, управление вернётся, когда игрок сядет
+                        -- обратно. Полная остановка — только при смене персонажа
+                        -- или пропаже деталей.
+                        local seated = (hum.SeatPart == seat)
                         if seat:IsA("VehicleSeat") then
                             pcall(function()
                                 seat.Throttle = 0
@@ -46119,119 +47304,307 @@ Escape Timer: %*]]
                                 seat.SteerFloat = 0
                             end)
                         end
-                        accumulator += math.min(dt, 0.1)
-                        if accumulator < 0.05 then return end
-                        local step = math.min(accumulator, 0.1)
-                        accumulator = 0
-                        -- Газ и поворот считаем от самого паука, а не от камеры:
-                        -- в первом лице можно свободно смотреть, движение не уносит.
-                        local throttle, turn = readMoveInput()
-                        local moving = math.abs(throttle) > 0.05
-                        if turn ~= 0 then
-                            local ang = turn * TURN_RATE * step
-                            local c, sn = math.cos(ang), math.sin(ang)
-                            direction = Vector3.new(direction.X * c - direction.Z * sn, 0, direction.X * sn + direction.Z * c).Unit
-                        end
-                        if moving then
-                            local drift = Vector3.new(desired.X - seat.Position.X, 0, desired.Z - seat.Position.Z)
-                            if drift.Magnitude > 10 then
-                                local bounded = drift.Unit * 10
-                                desired = Vector3.new(seat.Position.X + bounded.X, desired.Y, seat.Position.Z + bounded.Z)
+                        local frameDt = math.min(dt, 0.1)
+                        accumulator += frameDt
+                        if accumulator >= 0.05 then
+                            local step = math.min(accumulator, 0.1)
+                            accumulator = 0
+                            -- Газ и поворот — только пока игрок сидит в тракторе.
+                            local throttle, steerTurn = 0, 0
+                            if seated then throttle, steerTurn = readMoveInput() end
+                            local moving = math.abs(throttle) > 0.05
+                            -- Поворот вокруг ТЕКУЩЕЙ «вертикали» тела: на земле —
+                            -- обычный разворот, на стене — поворот вокруг нормали.
+                            if steerTurn ~= 0 then
+                                local up = ctx.up or Vector3.new(0, 1, 0)
+                                local ang = steerTurn * spec.turnRate * step
+                                direction = CFrame.fromAxisAngle(up, ang) * direction
+                                direction = direction - up * direction:Dot(up)
+                                if direction.Magnitude < 0.001 then
+                                    direction = up:Cross(Vector3.new(0, 0, 1))
+                                    if direction.Magnitude < 0.001 then direction = Vector3.new(0, 0, -1) else direction = direction.Unit end
+                                else
+                                    direction = direction.Unit
+                                end
                             end
-                            desired = desired + direction * throttle * 18 * step
-                            phase += step * 7 * math.abs(throttle)
-                        end
-                        local blendTarget = moving and 1 or 0
-                        walkBlend = walkBlend + (blendTarget - walkBlend) * math.min(1, step * 8)
-                        position.Position = desired
-                        orientation.CFrame = CFrame.lookAt(Vector3.zero, direction).Rotation
-                        local look = seat.CFrame.LookVector
-                        local flat = Vector3.new(look.X, 0, look.Z)
-                        if flat.Magnitude < 0.001 then flat = direction end
-                        local centerPos = seat.Position + Vector3.new(0, seat.Size.Y * 0.5 - bodyHeight * 0.5, 0)
-                        local center = CFrame.lookAt(centerPos, centerPos + flat.Unit)
-                        for _, item in ipairs(pieces) do
-                            if not item.toy.Parent or not item.part.Parent then error("A toy was removed.") end
-                        end
-                        -- Поддон всегда ровно под реальным сиденьем, независимо от походки.
-                        local body = pieces[1]
-                        local bodyGoal = center * bodyTip * body.bounds:Inverse()
-                        body.position.Position = bodyGoal.Position
-                        body.orientation.CFrame = bodyGoal.Rotation
-                        for _, side in ipairs(sides) do
-                            local group = legGroups[side]
-                            local upper, lower = group.upper, group.lower
-                            local sideSign = side:find("left", 1, true) and -1 or 1
-                            local frontSign = side:find("front", 1, true) and -1 or 1
-                            local diagonal = (side == "leftfront" or side == "rightback") and 1 or -1
-                            local hip = Vector3.new(sideSign * bodyWidth * 0.5, -bodyHeight * 0.5, frontSign * bodyDepth * 0.33)
-                            -- Передние и задние ноги разводим так же, как боковые: бедро
-                            -- уходит наружу, голень свисает от колена.
-                            local outward = Vector3.new(sideSign, 0, frontSign * 0.42).Unit
-                            local stride = math.cos(phase) * lower.height * 0.32 * diagonal * walkBlend
-                            local lift = math.max(0, math.sin(phase) * diagonal) * lower.height * 0.25 * walkBlend
-                            local foot = hip + outward * (upper.height * 0.98) + Vector3.new(0, -lower.height * 0.92 + lift, stride)
-                            local knee, adjustedFoot = kneePosition(hip, foot, upper.height, lower.height, outward)
-                            local upperGoal = center * segmentFrame(hip, knee) * upper.tip * upper.bounds:Inverse()
-                            local lowerGoal = center * segmentFrame(knee, adjustedFoot) * lower.tip * lower.bounds:Inverse()
-                            upper.position.Position = upperGoal.Position
-                            upper.orientation.CFrame = upperGoal.Rotation
-                            lower.position.Position = lowerGoal.Position
-                            lower.orientation.CFrame = lowerGoal.Rotation
-                        end
-                        -- Восстанавливаемся и после захвата/смещения, даже если Touched не сработал.
-                        for _, item in ipairs(pieces) do
-                            if (item.part.Position - item.position.Position).Magnitude > 3 then requestRecovery(item.part) end
-                        end
-                        ownerTime += step
-                        if ownerTime >= 3 then
-                            ownerTime = 0
-                            local events = ReplicatedStorage:FindFirstChild("GrabEvents")
-                            local remote = events and events:FindFirstChild("SetNetworkOwner")
-                            local uncertain = false
-                            local parts = { drivePart }
-                            for _, item in ipairs(pieces) do parts[#parts + 1] = item.part end
-                            for _, part in ipairs(parts) do
-                                local good, age = pcall(function() return part.ReceiveAge end)
-                                if good and age > 0.2 then uncertain = true end
-                                if remote then pcall(function() remote:FireServer(part, part.CFrame) end) end
+                            -- Земля под колёсами/ногами: по рельефу ходим. Луч
+                            -- стартует высоко — на крутом склоне ловит склон,
+                            -- даже если сборка уже ниже его кромки.
+                            local groundY = lastGroundY
+                            local hit = workspace:Raycast(seat.Position + Vector3.new(0, 25, 0), Vector3.new(0, -120, 0), rayParams)
+                            if hit then
+                                groundY = hit.Position.Y; lastGroundY = groundY
+                                -- Движущаяся опора (плывучий плот, поезд и т.п.):
+                                -- едем вместе с ней.
+                                local okV, deckVel = pcall(function() return hit.Instance.AssemblyLinearVelocity end)
+                                if okV and deckVel then
+                                    local drift = Vector3.new(deckVel.X, 0, deckVel.Z)
+                                    if drift.Magnitude > 0.05 then
+                                        desired = desired + drift * step
+                                    end
+                                end
                             end
-                            if uncertain and not warned then
-                                warned = true
-                                notify("Spider", "Ownership unclear; movement may not replicate.")
+                            ctx.groundY = groundY
+                            -- ЛАЗАНИЕ ПО СТЕНАМ (паук): перед мордой крутая
+                            -- поверхность — «вертикаль» тела плавно становится
+                            -- нормалью стены, и паук лезет по ней, а не тыкается
+                            -- в текстуры. Наверху кромка ловится обратно.
+                            local up = Vector3.new(0, 1, 0)
+                            if spec.canClimb then
+                                up = ctx.up or Vector3.new(0, 1, 0)
+                                local targetUp = ctx.targetUp or Vector3.new(0, 1, 0)
+                                -- Стену ищем ВСЕГДА (не только в движении): и мордой,
+                                -- и двумя боковыми усами — тогда паук липнет к стене,
+                                -- даже если подъезжает к ней под углом.
+                                local wallNormal = nil
+                                local probes = {
+                                    { off = direction * 1.4, dir = direction },
+                                    { off = (direction + (up:Cross(direction)).Unit * 0.9).Unit * 1.2, dir = (direction + (up:Cross(direction)).Unit * 0.9).Unit },
+                                    { off = (direction - (up:Cross(direction)).Unit * 0.9).Unit * 1.2, dir = (direction - (up:Cross(direction)).Unit * 0.9).Unit },
+                                }
+                                for _, probe in ipairs(probes) do
+                                    local h = workspace:Raycast(desired + up * 1.5 + probe.off, probe.dir * 3.2, rayParams)
+                                    if h and h.Normal:Dot(up) < 0.55 then
+                                        wallNormal = h.Normal
+                                        break
+                                    end
+                                end
+                                if wallNormal then
+                                    -- крутая стена (или нависание) — лезем по ней
+                                    targetUp = wallNormal
+                                    ctx.climbStuck = 0
+                                elseif targetUp.Y < 0.9 then
+                                    -- стены рядом нет: ищем ПОЛКУ сверху — и над
+                                    -- головой тоже (переваливание через кромку).
+                                    local topHit = workspace:Raycast(desired + direction * 2.8 + up * 2.5, -up * 6, rayParams)
+                                        or workspace:Raycast(desired + up * 3.2 + direction * 1.2, -up * 7, rayParams)
+                                    if topHit and topHit.Normal.Y > 0.5 then
+                                        targetUp = Vector3.new(0, 1, 0)
+                                        ctx.climbStuck = 0
+                                    elseif not wallNormal and targetUp.Y < 0.7 then
+                                        -- МЫ НА «СТЕНЕ» (вертикаль тела ещё нормаль
+                                        -- стены), но ни стены, ни полки рядом нет —
+                                        -- опоры под пауком нет, лезем по воздуху.
+                                        -- МГНОВЕННО отлипаем: вертикаль — мировой
+                                        -- вверх, дальше anchor-луч посадит на землю.
+                                        targetUp = Vector3.new(0, 1, 0)
+                                        ctx.climbStuck = 0
+                                    end
+                                end
+                                ctx.targetUp = targetUp
+                                -- плавный доворот «вертикали» тела к цели:
+                                -- вниз (спуск/отлип) — вдвое быстрее, вверх
+                                -- (захват стены) — как было.
+                                local turnSpeed = step * (targetUp.Y < up.Y and 10 or 5)
+                                local blended = up + (targetUp - up) * math.min(1, turnSpeed)
+                                if blended.Magnitude > 0.001 then up = blended.Unit end
+                                ctx.up = up
+                                -- АНТИ-ЗАСТРЕВАНИЕ оставлено как страховка для
+                                -- случаев, когда нормаль плавно уехала вбок.
+                                if not wallNormal and targetUp.Y < 0.7 and not moving then
+                                    ctx.climbStuck = (ctx.climbStuck or 0) + step
+                                    if ctx.climbStuck > 0.8 then
+                                        ctx.targetUp = Vector3.new(0, 1, 0)
+                                        ctx.up = Vector3.new(0, 1, 0)
+                                        ctx.climbStuck = 0
+                                    end
+                                else
+                                    ctx.climbStuck = 0
+                                end
+                                -- направление всегда лежит в плоскости поверхности
+                                direction = direction - up * direction:Dot(up)
+                                if direction.Magnitude < 0.001 then
+                                    direction = up:Cross(Vector3.new(0, 0, 1))
+                                    if direction.Magnitude < 0.001 then direction = Vector3.new(0, 0, -1) else direction = direction.Unit end
+                                else
+                                    direction = direction.Unit
+                                end
                             end
+                            local flyDir = 0
+                            if seated and spec.canFly then
+                                flyDir = readFlyInput()
+                                if flyDir ~= 0 then
+                                    desired = Vector3.new(desired.X, desired.Y + flyDir * spec.flySpeed * speedScale * step, desired.Z)
+                                end
+                                local minY = groundY + spec.hoverHeight * 0.55
+                                if desired.Y < minY then desired = Vector3.new(desired.X, minY, desired.Z) end
+                                local maxY = groundY + 110
+                                if desired.Y > maxY then desired = Vector3.new(desired.X, maxY, desired.Z) end
+                            end
+                            if moving or flyDir ~= 0 then
+                                local drift = Vector3.new(desired.X - seat.Position.X, 0, desired.Z - seat.Position.Z)
+                                if drift.Magnitude > 10 then
+                                    local bounded = drift.Unit * 10
+                                    desired = Vector3.new(seat.Position.X + bounded.X, desired.Y, seat.Position.Z + bounded.Z)
+                                end
+                            end
+                            if moving then
+                                desired = desired + direction * throttle * spec.speed * speedScale * step
+                            end
+                            local airborne = spec.canFly and (desired.Y - groundY) > spec.hoverHeight + 1.5
+                            if not airborne then
+                                if spec.canClimb then
+                                    -- Держимся поверхности ВДОЛЬ -up: на земле это
+                                    -- обычная посадка, на стене — прижат к стене.
+                                    -- Прижим к стене — быстрее (крепче липнем),
+                                    -- спуск к земле — втрое быстрее подъёма:
+                                    -- с горы съезжаем легко, вверх — как раньше.
+                                    local anchorHit = workspace:Raycast(desired + up * 5, -up * 11, rayParams)
+                                    if anchorHit then
+                                        local target = anchorHit.Position + up * spec.rideHeight
+                                        local closing = (target - desired):Dot(up)
+                                        local rate = closing > 0 and 14 or 6
+                                        desired = desired + (target - desired) * math.min(1, step * rate)
+                                    else
+                                        -- Опоры вдоль -up нет: паук отлип от горы.
+                                        -- Тянем к земле заметным темпом — падение
+                                        -- не бесконечное, спуск контролируемый.
+                                        local groundTarget = Vector3.new(desired.X, groundY + spec.rideHeight, desired.Z)
+                                        desired = desired + (groundTarget - desired) * math.min(1, step * 8)
+                                    end
+                                else
+                                    local targetY = groundY + spec.rideHeight
+                                    desired = Vector3.new(desired.X, desired.Y + (targetY - desired.Y) * math.min(1, step * 6), desired.Z)
+                                end
+                            end
+                            position.MaxVelocity = math.max(45, spec.speed * speedScale + 35)
+                            position.Position = desired
+                            orientation.CFrame = CFrame.lookAt(Vector3.zero, direction, up).Rotation
+                            for _, item in ipairs(spec.pieces) do
+                                if not item.toy.Parent or not item.part.Parent then error("A toy was removed.") end
+                            end
+                            ctx.throttle = throttle
+                            ctx.steer = steerTurn
+                            ctx.moving = moving
+                            ctx.airborne = airborne
+                            -- Спам-граб каждые 3с УДАЛЁН: владение проверяет
+                            -- monitor овнера (0.2с), и грабит он ровно 1 раз.
                         end
+                        -- Анимация — каждый кадр, а не только на «тиках» физики.
+                        ctx.clock += frameDt
+                        ctx.phase += frameDt * (spec.stepRateFn and spec.stepRateFn() or spec.stepRate)
+                            * math.abs(ctx.throttle) * (0.55 + 0.45 * speedScale)
+                        ctx.wingPhase += frameDt * (1.0 + 5.5 * ctx.flyBlend + 1.5 * math.abs(ctx.throttle))
+                        ctx.walkBlend = ctx.walkBlend + ((ctx.moving and 1 or 0) - ctx.walkBlend) * math.min(1, frameDt * 8)
+                        ctx.flyBlend = ctx.flyBlend + ((ctx.airborne and 1 or 0) - ctx.flyBlend) * math.min(1, frameDt * 5)
+                        spec.pose(ctx, frameDt)
                     end)
-                    if not success then stopWith(gen, "Spider stopped: " .. tostring(message)) end
+                    if not success then stopWith(gen, kind .. " stopped: " .. tostring(message)) end
                 end)
-                notify("Spider", "Tractor seat plus four jointed spider legs. W/S to walk, A/D to turn; the camera does not drag you around.")
+                notify(kind, spec.hint)
             end
 
-            box:AddToggle("PetsSpider", {
-                Text = "Spider Pet",
-                Default = false,
+            local function launch(kind)
+                if not BUILDERS[kind] then kind = "Spider" end
+                state.working = true
+                task.spawn(function()
+                    local currentKind, currentGen = kind, state.generation
+                    while currentKind do
+                        local ok, err = pcall(function() startPet(currentKind, currentGen) end)
+                        state.working = false
+                        if not ok and currentGen == state.generation then
+                            stopWith(currentGen, currentKind .. " error: " .. tostring(err))
+                            return
+                        end
+                        if currentGen ~= state.generation then
+                            -- Пока собирали одного питомца, выбрали другого: собираем его.
+                            local pending = state.pending
+                            state.pending = nil
+                            if pending and state.enabled then
+                                currentKind = pending
+                                currentGen = state.generation
+                                state.working = true
+                            else
+                                currentKind = nil
+                            end
+                        else
+                            currentKind = nil
+                        end
+                    end
+                end)
+            end
+
+            -- Дропдаун выбирает питомца, тоггл включает и выключает, слайдер
+            -- регулирует скорость ходьбы и езды у всех питомцев.
+            local box = Tabs.Toys:AddLeftGroupbox("Pets", "bug")
+            box:AddDropdown("PetsSelect", {
+                Text = "Select Pet",
+                Values = { "Spider", "Car" },
+                Default = "Spider",
+                Tooltip = "Rideable machines built from real toys only. Off your plot the budget is 18 toys; on your own plot it is 100 and both pets build bigger and prettier. Parts spawn right in front of you and get grabbed instantly, then park above your head; already-yours toys are never re-grabbed.",
                 Callback = function(value)
+                    if not BUILDERS[value] then value = "Spider" end
+                    state.petKind = value
+                    if not state.enabled then return end
                     state.generation += 1
                     local gen = state.generation
+                    cleanup()
+                    if state.working then
+                        state.pending = value
+                        notify("Pets", "Switching to " .. value .. " once the current build frees the toy slots.")
+                        return
+                    end
+                    launch(value)
+                end,
+            })
+            box:AddDropdown("PetsAnim", {
+                Text = "Spider Animation",
+                Values = { "Classic", "Trot", "Gallop", "Creep", "March", "Stalk" },
+                Default = "Classic",
+                Tooltip = "Six walk cycles for the spider, all built on the original gait math: Classic — the exact original walk; Trot — springy; Gallop — front legs vs rear legs; Creep — slow metachronal wave, one leg at a time; March — high-stepping, board vs board; Stalk — low crouch, quick tiny steps with body sway. Switching applies ON THE FLY: the built spider is not rebuilt or respawned.",
+                Callback = function(value)
+                    if state.kind == "Spider" and state.conn then
+                        notify("Pets", "Walk cycle: " .. value .. " — applied on the fly.")
+                    end
+                    state.animStyle = value
+                end,
+            })
+            box:AddToggle("PetsEnabled", {
+                Text = "Enabled",
+                Default = false,
+                Tooltip = "Spawn or despawn the selected pet. Hop off the tractor and everything stays in place.",
+                Callback = function(value)
+                    state.generation += 1
                     state.enabled = value
                     cleanup()
-                    if not value then return end
-                    if state.working then stopWith(gen, "Wait for the previous spawn to finish."); return end
-                    state.working = true
-                    task.spawn(function()
-                        local ok, err = pcall(function() startVehicle(gen) end)
-                        state.working = false
-                        if not ok then stopWith(gen, "Spider error: " .. tostring(err)) end
-                    end)
+                    if not value then
+                        state.pending = nil
+                        return
+                    end
+                    local kind = BUILDERS[state.petKind] and state.petKind or "Spider"
+                    if state.working then
+                        state.pending = kind
+                        return
+                    end
+                    launch(kind)
                 end,
+            })
+            box:AddSlider("PetsSpeed", {
+                Text = "Speed",
+                Min = 25,
+                Max = 300,
+                Default = 100,
+                Rounding = 0,
+                Compact = true,
+                Suffix = "%",
+                Tooltip = "Speed multiplier for every pet: walking and driving.",
+                Callback = function(value)
+                    speedScale = value / 100
+                end,
+            })
+            box:AddLabel({
+                Text = "W/S — gas · A/D — turn · Spider and Car · six spider walk cycles switch live · 18 toys off-plot, up to 100 on your own plot · hop off the tractor and everything stays",
+                DoesWrap = true,
             })
 
             lib:OnUnload(function()
                 state.enabled = false
+                state.pending = nil
                 state.generation += 1
                 cleanup()
             end)
         end
+
 
         do
                 local espConfig = State.ESPConfig
